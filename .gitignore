@@ -167,6 +167,8 @@ cython_debug/
 
 # Local History for Visual Studio Code
 .history/
+# IDEA local setting
+.idea/
 
 # Built Visual Studio Code Extensions
 *.vsix
