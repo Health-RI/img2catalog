@@ -3,8 +3,9 @@ from unittest.mock import patch
 import pytest
 from fairclient.fdpclient import FDPClient
 from rdflib import DCTERMS, URIRef
+from SPARQLWrapper.SPARQLExceptions import Unauthorized
 
-from img2catalog.outputs.fdp import FDPCatalogError, FDPOutput, FDPPushError
+from img2catalog.outputs.fdp import FDPCatalogError, FDPOutput, FDPPushError, FDPSPARQLAuthError
 
 
 @patch.object(FDPOutput, "push_record", return_value=URIRef("http://fdp.example.com/dataset/1"))
@@ -83,3 +84,45 @@ def test_fdp_no_catalog_uri(mock_fdp_client, mock_dataset):
 
     with pytest.raises(FDPCatalogError, match="No catalog URI set to push to"):
         fdp_output.push_to_fdp(mapped_objects)
+
+
+@patch.object(FDPClient, "__init__", return_value=None)
+def test_sparql_credentials_use_basic_auth(mock_fdp_client):
+    """The SPARQL endpoint (e.g. GraphDB) is queried with HTTP Basic auth when credentials are given"""
+    fdp_output = FDPOutput(
+        {},
+        fdp="http://localhost",
+        fdp_username=None,
+        fdp_password=None,
+        sparql="http://sparql.example.com/repositories/fdp",
+        sparql_username="user",
+        sparql_password="secret",
+    )
+
+    sparql = fdp_output.sparqlclient.sparql
+    assert sparql.user == "user"
+    assert sparql.passwd == "secret"
+    assert sparql.http_auth == "BASIC"
+
+
+@patch.object(FDPClient, "__init__", return_value=None)
+def test_sparql_without_credentials_sends_none(mock_fdp_client):
+    fdp_output = FDPOutput(
+        {}, fdp="http://localhost", fdp_username=None, fdp_password=None, sparql="http://sparql.example.com"
+    )
+
+    assert fdp_output.sparqlclient.sparql.user is None
+
+
+@patch.object(FDPClient, "__init__", return_value=None)
+def test_unauthorized_sparql_endpoint_names_the_sparql_credentials(mock_fdp_client):
+    """A 401 of the SPARQL endpoint is reported as such, not as wrong FDP credentials"""
+    fdp_output = FDPOutput(
+        {}, fdp="http://localhost", fdp_username=None, fdp_password=None, sparql="http://sparql.example.com"
+    )
+
+    with patch.object(fdp_output.sparqlclient.sparql, "queryAndConvert", side_effect=Unauthorized()):
+        with pytest.raises(FDPSPARQLAuthError, match="--sparql-username"):
+            fdp_output.find_catalog("Example catalog", URIRef("http://localhost"))
+        with pytest.raises(FDPSPARQLAuthError, match="--sparql-username"):
+            fdp_output.find_dataset_uri("EGAD1", URIRef("http://localhost/catalog/1"))

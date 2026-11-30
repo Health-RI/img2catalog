@@ -8,6 +8,8 @@ from fairclient.sparqlclient import FDPSPARQLClient
 from fairclient.utils import rewrite_graph_subject
 from rdflib import DCAT, DCTERMS, RDF, Graph, Namespace, URIRef
 from sempyro import LiteralField
+from SPARQLWrapper import BASIC
+from SPARQLWrapper.SPARQLExceptions import Unauthorized
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +40,10 @@ class FDPPushError(FDPError):
 
 class FDPCatalogError(FDPError):
     """The catalog to push the Datasets into is not known or could not be pushed, so nothing is pushed."""
+
+
+class FDPSPARQLAuthError(FDPError):
+    """The SPARQL endpoint refused the query, as it needs (other) credentials than the ones given."""
 
 
 class FDPRecordOriginError(FDPError):
@@ -97,6 +103,10 @@ class FDPOutput:
         FDP by its title, or created.
     sparql: Union[str, None]
         URL to the SparQL endpoint
+    sparql_username: Union[str, None]
+        Username for the SPARQL endpoint, sent with HTTP Basic auth (e.g. for GraphDB). Not the FDP login.
+    sparql_password: Union[str, None]
+        Password for the SPARQL endpoint
     update_catalog: bool
         Update the existing catalog (given with catalog_uri, or found by its title) with the mapped Catalog. Off by
         default, as that replaces the metadata of an existing catalog.
@@ -112,6 +122,8 @@ class FDPOutput:
         catalog_uri: Union[str, None] = None,
         sparql: Union[str, None] = None,
         update_catalog: bool = False,
+        sparql_username: Union[str, None] = None,
+        sparql_password: Union[str, None] = None,
     ):
         self.config = config
         self.fdp = fdp
@@ -125,6 +137,9 @@ class FDPOutput:
         self.sparqlclient = None
         if sparql:
             self.sparqlclient = FDPSPARQLClient(sparql)
+            if sparql_username or sparql_password:
+                self.sparqlclient.sparql.setHTTPAuth(BASIC)
+                self.sparqlclient.sparql.setCredentials(sparql_username, sparql_password)
 
         self.catalog_uri = catalog_uri
         if not self.catalog_uri:
@@ -258,6 +273,8 @@ class FDPOutput:
             if not fdp_uri:
                 self.refuse_new_catalog_for_existing_datasets(title, root, datasets or [])
             return self.push_record("catalog", graph, catalog["uri"], fdp_uri)
+        except FDPSPARQLAuthError:
+            raise
         except Exception as e:
             if not fdp_uri:
                 raise FDPCatalogError(
@@ -279,7 +296,7 @@ class FDPOutput:
         try:
             fdp_uri = None
             if self.sparqlclient and identifier:
-                found = self.sparqlclient.find_subject(identifier, catalog_uri)
+                found = self.find_dataset_uri(identifier, catalog_uri)
                 fdp_uri = self.check_fdp_record_uri(found) if found else None
             return self.push_record("dataset", graph, dataset["uri"], fdp_uri)
         except Exception as e:
@@ -410,10 +427,26 @@ class FDPOutput:
             raise FDPError(f"{self.fdp} does not describe a FAIR Data Point, so its URI is not known")
         return URIRef(root)
 
+    def _sparql_auth_error(self) -> FDPSPARQLAuthError:
+        return FDPSPARQLAuthError(
+            f"The SPARQL endpoint {self.sparqlclient.endpoint} refused the query as unauthorized. It needs its own "
+            "credentials (not the FDP login): give them with --sparql-username and --sparql-password"
+        )
+
     def _query_subjects(self, query: str) -> List[str]:
         self.sparqlclient.sparql.setQuery(query)
-        bindings = self.sparqlclient.sparql.queryAndConvert()["results"]["bindings"]
+        try:
+            bindings = self.sparqlclient.sparql.queryAndConvert()["results"]["bindings"]
+        except Unauthorized as e:
+            raise self._sparql_auth_error() from e
         return sorted({binding["subject"]["value"] for binding in bindings})
+
+    def find_dataset_uri(self, identifier: str, catalog_uri: URIRef) -> Optional[str]:
+        """Find the dataset with this identifier in the catalog of the FDP."""
+        try:
+            return self.sparqlclient.find_subject(identifier, catalog_uri)
+        except Unauthorized as e:
+            raise self._sparql_auth_error() from e
 
     def find_catalog(self, title: str, root: URIRef) -> Optional[str]:
         """Find the catalog with this title in the FDP."""

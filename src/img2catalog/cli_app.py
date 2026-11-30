@@ -21,6 +21,8 @@ from img2catalog.const import (
     FDP_SERVER_ENV,
     FDP_USER_ENV,
     SPARQL_ENV,
+    SPARQL_PASS_ENV,
+    SPARQL_USER_ENV,
     XNAT_HOST_ENV,
     XNAT_PASS_ENV,
     XNAT_USER_ENV,
@@ -266,17 +268,47 @@ def output_rdf(ctx: click.Context, output: click.Path, format: str):
     type=URIRef,
     help=" URL of SPARQL endpoint of FDP, used for querying which records to update",
 )
+@click.option(
+    "--sparql-username",
+    envvar=SPARQL_USER_ENV,
+    type=str,
+    default=None,
+    help="Username of the SPARQL endpoint (e.g. GraphDB), sent with HTTP Basic auth. Not the FDP login.",
+)
+@click.option(
+    "--sparql-password",
+    envvar=SPARQL_PASS_ENV,
+    type=str,
+    default=None,
+    help="Password of the SPARQL endpoint",
+)
 @mapping_xnat_healthriv2.command(name="fdp")
 @click.pass_context
 def output_fdp(
-    ctx: click.Context, fdp: str, username: str, password: str, catalog: URIRef, update_catalog: bool, sparql: str
+    ctx: click.Context,
+    fdp: str,
+    username: str,
+    password: str,
+    catalog: URIRef,
+    update_catalog: bool,
+    sparql: str,
+    sparql_username: str,
+    sparql_password: str,
 ):
     """Push metadata to a FAIR Data Point (FDP): the Catalog, Datasets and Distributions."""
     config = ctx.obj["config"]
     mapped_objects = ctx.obj["mapped_objects"]
 
     fdp_output = FDPOutput(
-        config, fdp, username, password, catalog_uri=catalog, sparql=sparql, update_catalog=update_catalog
+        config,
+        fdp,
+        username,
+        password,
+        catalog_uri=catalog,
+        sparql=sparql,
+        update_catalog=update_catalog,
+        sparql_username=sparql_username,
+        sparql_password=sparql_password,
     )
 
     try:
