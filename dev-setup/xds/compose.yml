@@ -1,0 +1,38 @@
+# Dev setup for the XDS input: the shared FDPs, plus on-demand pushes of the example XDS export.
+# Push with: docker compose -f dev-setup/xds/compose.yml run --rm xds-v203 (or xds-v210)
+name: img2catalog-dev
+
+include:
+    - ../fdp/compose.yml
+
+x-xds: &xds
+    image: img2catalog:dev
+    build: ../..
+    profiles: [ "run" ]
+    depends_on:
+        seed-catalogs:
+            condition: service_completed_successfully
+    volumes:
+        - ../../examples/xds:/xds:ro
+        - ./run_xds.sh:/dev-setup/run_xds.sh:ro
+        - fdp-seed:/seed:ro
+    entrypoint: [ "sh", "/dev-setup/run_xds.sh" ]
+
+services:
+    xds-v203:
+        <<: *xds
+        environment:
+            - IMG2CATALOG_FDP=http://fdp-v203.test
+            - IMG2CATALOG_FDP_USER=albert.einstein@example.com
+            - IMG2CATALOG_FDP_PASS=password
+            - IMG2CATALOG_SPARQL_ENDPOINT=http://graphdb-v203:7200/repositories/fdp
+            - CATALOG_FILE=/seed/catalog-v203.uri
+
+    xds-v210:
+        <<: *xds
+        environment:
+            - IMG2CATALOG_FDP=http://fdp-v210.test
+            - IMG2CATALOG_FDP_USER=albert.einstein@example.com
+            - IMG2CATALOG_FDP_PASS=password
+            - IMG2CATALOG_SPARQL_ENDPOINT=http://graphdb-v210:7200/repositories/fdp
+            - CATALOG_FILE=/seed/catalog-v210.uri
