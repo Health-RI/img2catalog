@@ -1,15 +1,25 @@
 #!/bin/sh
-# Pushes the XDS export to the FDP in IMG2CATALOG_FDP, into the catalog seeded for it.
-# Extra arguments are passed on to the fdp command, e.g. --help.
+# Pushes an XDS export from the host to a dev FDP, into the catalog seeded for it.
+# Usage: dev-setup/xds/run_xds.sh v203|v210 [extra arguments for the fdp command]
+# Override the export and configuration with XDS_INPUT and XDS_CONFIG.
 set -eu
 
-CONFIG="${XDS_CONFIG:-/xds/example_config.toml}"
-INPUT="${XDS_INPUT:-/xds/input_example.csv}"
+REPO="$(cd "$(dirname "$0")/../.." && pwd)"
+VERSION="${1:-}"
 
-if [ ! -s "$CATALOG_FILE" ]; then
-    echo "ERROR: no seeded catalog in $CATALOG_FILE; run 'docker compose up' first" >&2
-    exit 1
-fi
-CATALOG="$(cat "$CATALOG_FILE")"
+case "$VERSION" in
+    v203) FDP_URL=http://localhost:8081; SPARQL_URL=http://localhost:7201/repositories/fdp ;;
+    v210) FDP_URL=http://localhost:8082; SPARQL_URL=http://localhost:7202/repositories/fdp ;;
+    *) echo "Usage: $0 v203|v210 [extra arguments for the fdp command]" >&2; exit 1 ;;
+esac
+shift
 
-exec img2catalog -l /tmp/img2catalog.log -c "$CONFIG" xds --input "$INPUT" map-xds fdp -c "$CATALOG" "$@"
+CONFIG="${XDS_CONFIG:-$REPO/examples/xds/example_config.toml}"
+INPUT="${XDS_INPUT:-$REPO/examples/xds/input_example.csv}"
+
+cd "$REPO"
+uv run python dev-setup/fdp/seed/seed_catalogs.py "$VERSION"
+CATALOG="$(cat "dev-setup/.state/catalog-$VERSION.uri")"
+
+exec uv run img2catalog -c "$CONFIG" xds --input "$INPUT" map-xds fdp \
+    -f "$FDP_URL" -u albert.einstein@example.com -p password -s "$SPARQL_URL" -c "$CATALOG" "$@"

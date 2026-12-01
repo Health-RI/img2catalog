@@ -1,5 +1,7 @@
 # Two Health-RI FAIR Data Points: v2.0.3 of the metadata model and v2.1.0.
-# Shared by the dev setups of the inputs (xds/, later xnat/ and ega/), which include this file.
+# Shared by the dev setups of the inputs (xds/, later xnat/ and ega/).
+# The FDPs mint URIs on http://localhost:8081 and :8082 (the FDP clients, which also proxy the API),
+# so that img2catalog on the host can follow them.
 name: img2catalog-dev
 
 services:
@@ -117,24 +119,8 @@ services:
             - ./properties-v2.1.0.yaml:/opt/app/Properties.yaml:ro
         command: [ "-h", "http://fdp-v210.test", "-u", "albert.einstein@example.com", "-p", "password" ]
 
-    # Creates one catalog per FDP and writes its URI to the fdp-seed volume
-    seed-catalogs:
-        image: img2catalog:dev
-        build: ../..
-        user: root
-        depends_on:
-            schema-tool-v203:
-                condition: service_completed_successfully
-            schema-tool-v210:
-                condition: service_completed_successfully
-        volumes:
-            - ./seed:/dev-setup/seed:ro
-            - fdp-seed:/seed
-        entrypoint: [ "python", "/dev-setup/seed/seed_catalogs.py" ]
-
 volumes:
     mongo-data-v203:
     mongo-data-v210:
     graphdb-data-v203:
     graphdb-data-v210:
-    fdp-seed:

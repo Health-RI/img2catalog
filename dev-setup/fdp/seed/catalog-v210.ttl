@@ -3,11 +3,11 @@
 @prefix foaf: <http://xmlns.com/foaf/0.1/>.
 @prefix vcard: <http://www.w3.org/2006/vcard/ns#>.
 
-<http://fdp-v210.test/catalog/new>
+<http://localhost:8082/catalog/new>
     a dcat:Catalog, dcat:Resource;
     dct:title "img2catalog dev catalog (Health-RI v2.1.0)";
     dct:description "Catalog for testing img2catalog pushes against the Health-RI v2.1.0 metadata model.";
-    dct:isPartOf <http://fdp-v210.test>;
+    dct:isPartOf <http://localhost:8082>;
     dct:publisher [
         a foaf:Agent;
         foaf:name "img2catalog dev publisher";

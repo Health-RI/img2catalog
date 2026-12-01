@@ -1,60 +1,78 @@
 #!/usr/bin/env python3
-"""Create and publish one catalog per dev FDP, and record its URI.
+"""Create and publish a catalog in a dev FDP, and record its URI.
 
-The URI is written to SEED_DIR/catalog-<version>.uri, so that img2catalog runs can push into it with -c.
-An FDP whose URI file already exists is skipped, so rerunning does not create duplicate catalogs.
+The URI is written to dev-setup/.state/catalog-<version>.uri, so that img2catalog runs can push into it with -c.
+When the recorded catalog still exists in the FDP, nothing is created, so rerunning does not add duplicate catalogs.
 
 Usage:
-    python seed_catalogs.py
+    python dev-setup/fdp/seed/seed_catalogs.py [v203|v210 ...]   (default: all versions)
 """
 
 from __future__ import annotations
 
 import logging
-import os
 import sys
 from pathlib import Path
 
+import requests
 from fairclient.fdpclient import FDPClient
 from rdflib import Graph
 
 logger = logging.getLogger(__name__)
 
-FDP_USER = os.environ.get("FDP_USER", "albert.einstein@example.com")
-FDP_PASSWORD = os.environ.get("FDP_PASSWORD", "password")
-SEED_DIR = Path(os.environ.get("SEED_DIR", "/seed"))
-TTL_DIR = Path(__file__).parent
+FDP_USER = "albert.einstein@example.com"
+FDP_PASSWORD = "password"
+REQUEST_TIMEOUT_SECONDS = 30
 
-FDP_VERSIONS = {
-    "v203": "http://fdp-v203.test",
-    "v210": "http://fdp-v210.test",
+TTL_DIR = Path(__file__).parent
+STATE_DIR = Path(__file__).parents[2] / ".state"
+
+FDP_URLS = {
+    "v203": "http://localhost:8081",
+    "v210": "http://localhost:8082",
 }
 
 
-def seed(version: str, fdp_url: str) -> None:
-    """Creates and publishes the catalog of one FDP, unless it was seeded before."""
-    uri_file = SEED_DIR / f"catalog-{version}.uri"
+def catalog_exists(catalog_uri: str) -> bool:
+    """Whether the FDP still serves the catalog, e.g. not after its volumes were removed."""
+    try:
+        response = requests.get(catalog_uri, headers={"Accept": "text/turtle"}, timeout=REQUEST_TIMEOUT_SECONDS)
+    except requests.RequestException as e:
+        msg = f"Cannot reach the FDP at {catalog_uri}; is it running?"
+        raise ConnectionError(msg) from e
+    return response.status_code == requests.codes.ok
+
+
+def seed(version: str) -> str:
+    """Returns the URI of the catalog of one FDP, creating and publishing it when needed."""
+    fdp_url = FDP_URLS[version]
+    uri_file = STATE_DIR / f"catalog-{version}.uri"
     if uri_file.is_file():
-        logger.info("%s: already seeded with catalog %s", fdp_url, uri_file.read_text().strip())
-        return
+        catalog_uri = uri_file.read_text().strip()
+        if catalog_exists(catalog_uri):
+            logger.info("%s: using catalog %s", fdp_url, catalog_uri)
+            return catalog_uri
 
-    ttl_file = TTL_DIR / f"catalog-{version}.ttl"
-    catalog = Graph().parse(ttl_file, format="turtle")
-
+    catalog = Graph().parse(TTL_DIR / f"catalog-{version}.ttl", format="turtle")
     client = FDPClient(fdp_url, FDP_USER, FDP_PASSWORD)
-    catalog_uri = client.create_and_publish("catalog", catalog)
+    catalog_uri = str(client.create_and_publish("catalog", catalog))
 
+    STATE_DIR.mkdir(exist_ok=True)
     uri_file.write_text(f"{catalog_uri}\n")
     logger.info("%s: created and published catalog %s", fdp_url, catalog_uri)
+    return catalog_uri
 
 
-def main() -> int:
+def main(versions: list[str]) -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    SEED_DIR.mkdir(parents=True, exist_ok=True)
-    for version, fdp_url in FDP_VERSIONS.items():
-        seed(version, fdp_url)
+    unknown = [version for version in versions if version not in FDP_URLS]
+    if unknown:
+        logger.error("Unknown FDP version(s) %s; choose from %s", ", ".join(unknown), ", ".join(FDP_URLS))
+        return 1
+    for version in versions or FDP_URLS:
+        seed(version)
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

@@ -1,6 +1,6 @@
 instance:
     clientUrl: http://localhost:8082
-    persistentUrl: http://fdp-v210.test
+    persistentUrl: http://localhost:8082
 
 spring:
     data:
