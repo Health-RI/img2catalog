@@ -11,12 +11,15 @@ from img2catalog.const import (
     FDP_SERVER_ENV,
     FDP_USER_ENV,
     SPARQL_ENV,
+    SPARQL_PASS_ENV,
+    SPARQL_USER_ENV,
     XNAT_HOST_ENV,
     XNAT_PASS_ENV,
     XNAT_USER_ENV,
     XNATPY_HOST_ENV,
 )
 from img2catalog.inputs.xnat import XNATInput
+from img2catalog.outputs.fdp import FDPOutput
 from img2catalog.outputs.rdf import RDFOutput
 
 from ..conftest import TEST_CONFIG
@@ -319,6 +322,50 @@ def test_fdp_cli_env(connect, mock_sparql_client, mock_fdp_client, isolated_cli_
     mock_fdp_client.assert_called_once_with("http://fdp.example.com", "userFDP", "passwordFDP")
     mock_sparql_client.assert_called_once_with(URIRef("http://sparql.example.com"))
     connect.assert_called_once_with(server="http://example.com", user=ANY, password=ANY)
+
+
+@patch("fairclient.fdpclient.FDPClient.__init__", return_value=None)
+@patch("xnat.connect")
+def test_fdp_cli_sparql_credentials_env(connect, mock_fdp_client, isolated_cli_runner, monkeypatch):
+    """The SPARQL endpoint credentials are read from the environment and passed to the FDP output"""
+    monkeypatch.setenv(XNAT_HOST_ENV, "http://example.com")
+    monkeypatch.setenv(FDP_USER_ENV, "userFDP")
+    monkeypatch.setenv(FDP_PASS_ENV, "passwordFDP")
+    monkeypatch.setenv(FDP_SERVER_ENV, "http://fdp.example.com")
+    monkeypatch.setenv(SPARQL_ENV, "https://sparql.example.com")
+    monkeypatch.setenv(SPARQL_USER_ENV, "userSPARQL")
+    monkeypatch.setenv(SPARQL_PASS_ENV, "passwordSPARQL")
+
+    with patch("img2catalog.cli_app.FDPOutput", wraps=FDPOutput) as mock_fdp_output:
+        isolated_cli_runner.invoke(cli_click, ["xnat", "map-xnat-hriv2", "fdp", "-c", "http://catalog.example.com"])
+
+    kwargs = mock_fdp_output.call_args.kwargs
+    assert kwargs["sparql_username"] == "userSPARQL"
+    assert kwargs["sparql_password"] == "passwordSPARQL"
+
+
+@patch("fairclient.fdpclient.FDPClient.__init__", return_value=None)
+@patch("xnat.connect")
+def test_fdp_cli_sparql_credentials_refused_over_http(connect, mock_fdp_client, isolated_cli_runner, monkeypatch):
+    """SPARQL credentials for an HTTP endpoint stop the push with an error message, not a traceback"""
+    monkeypatch.setenv(XNAT_HOST_ENV, "http://example.com")
+    monkeypatch.setenv(FDP_USER_ENV, "userFDP")
+    monkeypatch.setenv(FDP_PASS_ENV, "passwordFDP")
+    monkeypatch.setenv(FDP_SERVER_ENV, "http://fdp.example.com")
+    monkeypatch.setenv(SPARQL_ENV, "http://sparql.example.com")
+    monkeypatch.setenv(SPARQL_USER_ENV, "userSPARQL")
+    monkeypatch.setenv(SPARQL_PASS_ENV, "passwordSPARQL")
+
+    with patch("img2catalog.cli_app.FDPOutput.push_to_fdp") as mock_push:
+        result = isolated_cli_runner.invoke(
+            cli_click, ["xnat", "map-xnat-hriv2", "fdp", "-c", "http://catalog.example.com"]
+        )
+
+    assert result.exit_code == 1
+    assert "HTTPS" in result.output
+    # A ClickException exits the CLI; any other exception means a traceback
+    assert isinstance(result.exception, SystemExit)
+    mock_push.assert_not_called()
 
 
 @patch("img2catalog.outputs.fdp.FDPOutput.__init__")

@@ -107,9 +107,33 @@ already in the FDP instead of adding them again, so the FDP stays up to date:
 An updated record keeps the links to its children in the FDP, also to children that are not pushed again, and is
 published if it was still a draft.
 
+When the SPARQL endpoint needs a login (e.g. a secured GraphDB repository answers `Unauthorized`), give its own
+credentials with `--sparql-username` and `--sparql-password`. These are sent with HTTP Basic auth and are separate from
+the FDP login (`-u`/`-p`). Only accepted for an `https://` SPARQL URL.
+
+#### Example: pushing EGA datasets to the FDP
+
 ```sh
-img2catalog -c config.toml ega -a EGAD00001005083 -a EGAD00001005084 map-ega-hriv2 fdp --fdp "https://fdp-acc.healthdata.nl" -u "albert.einstein@example.com" -p "password" -s "https://sparql-acc.healthdata.nl/repositories/fdp"
+img2catalog -c ./examples/ega/example_config.toml ega -a EGAD00000000001 -a EGAD00000000002 \
+  map-ega-hriv2 fdp -f https://fdp-test.healthdata.nl/ -u albert.einstein@example.com -p password \
+  -s https://sparql-test.healthdata.nl/repositories/fdp --sparql-username admin --sparql-password password
 ```
+
+EGA:
+- `-a`: EGA dataset ID to harvest. Repeat it to push more than one dataset (e.g. `-a EGAD00000000001 -a EGAD00000000002`).
+
+FDP:
+- `-f`: URL of the FAIR Data Point (e.g. `https://fdp-test.healthdata.nl/`).
+- `-u`: FDP username (e.g. `albert.einstein@example.com`).
+- `-p`: FDP password.
+- `-c` (optional): URI of an existing catalog in the FDP to push the datasets into
+  (e.g. `https://fdp-test.healthdata.nl/catalog/7835043f-3369-4212-8fd0-8bd3b4c48e32`). Without it, the catalog is
+  found by its title or created. This `-c` comes after `fdp`. The `-c` before `ega` is the configuration file.
+
+SPARQL (optional; needed to update records instead of adding them again):
+- `-s`: SPARQL endpoint of the triple store behind the FDP (e.g. `https://sparql-test.healthdata.nl/repositories/fdp`).
+- `--sparql-username`: username of the SPARQL repository, if it requires a login.
+- `--sparql-password`: password of the SPARQL repository.
 
 Records pushed by an earlier version of `img2catalog`, with another identifier, are not matched; remove those from the
 FDP once. If the FDP holds more than one dataset or distribution that matches, that one is skipped with a warning until
@@ -184,6 +208,8 @@ The tool can also be configured using environment variables. Here are the enviro
 * IMG2CATALOG_FDP_USER: The FDP username.
 * IMG2CATALOG_FDP_PASS: The FDP password.
 * IMG2CATALOG_SPARQL_ENDPOINT: The SPARQL endpoint.
+* IMG2CATALOG_SPARQL_USER: The SPARQL endpoint username.
+* IMG2CATALOG_SPARQL_PASS: The SPARQL endpoint password.
 
 Commandline arguments take precedence over environment variables. Environment variables take
 precedence over `.netrc` login.
