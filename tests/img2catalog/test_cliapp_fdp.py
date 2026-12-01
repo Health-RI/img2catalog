@@ -697,3 +697,259 @@ def test_ega_updates_catalog_found_by_its_title_with_update_catalog(fdp, default
     assert list(fdp.of_type("catalog")) == [catalog]
     assert_contact_point(fdp, catalog)
     assert len(list(fdp.records[catalog].objects(catalog, DCAT.dataset))) == 3
+
+
+def _xds_example_with_identifiers(tmp_path, identifiers=("ds-a", "ds-b", "ds-c", "ds-d")):
+    """The XDS example, with a column of given identifiers that the configuration maps to the identifier."""
+    config = tmp_path / "config.toml"
+    config.write_text(
+        (EXAMPLES / "xds" / "example_config.toml")
+        .read_text()
+        .replace('# "datasetId" = "identifier"', '"datasetId" = "identifier"')
+    )
+    csv = tmp_path / "with_identifiers.csv"
+    lines = (EXAMPLES / "xds" / "input_example.csv").read_text().splitlines()
+    rows = [f"datasetId,{lines[0]}"] + [f"{identifier},{line}" for identifier, line in zip(identifiers, lines[1:])]
+    csv.write_text("\n".join(rows) + "\n")
+    return config, csv
+
+
+def _identifier(fdp, record):
+    return str(fdp.records[record].value(record, DCTERMS.identifier))
+
+
+def test_identifier_from_fdp_sets_identifier_of_created_datasets_to_their_url(fdp, isolated_cli_runner):
+    catalog = existing_catalog(fdp)
+    args = [
+        "-c",
+        str(EXAMPLES / "xds" / "example_config.toml"),
+        "xds",
+        "--input",
+        str(EXAMPLES / "xds" / "input_example.csv"),
+        "map-xds",
+    ]
+
+    run(isolated_cli_runner, args + FDP_ARGS + ["-c", str(catalog), "--identifier-from-fdp"])
+
+    datasets = list(fdp.of_type("dataset"))
+    assert len(datasets) == 4
+    for dataset in datasets:
+        assert _identifier(fdp, dataset) == str(dataset)
+        assert_contact_point(fdp, dataset)
+    assert_fdp_consistent(fdp)
+
+
+def test_without_identifier_from_fdp_the_identifier_is_the_generated_one(fdp, isolated_cli_runner):
+    catalog = existing_catalog(fdp)
+    args = [
+        "-c",
+        str(EXAMPLES / "xds" / "example_config.toml"),
+        "xds",
+        "--input",
+        str(EXAMPLES / "xds" / "input_example.csv"),
+        "map-xds",
+    ]
+
+    run(isolated_cli_runner, args + FDP_ARGS + ["-c", str(catalog)])
+
+    for dataset in fdp.of_type("dataset"):
+        assert _identifier(fdp, dataset).startswith("https://www.example.com/img-123/")
+        assert _identifier(fdp, dataset) != str(dataset)
+
+
+def test_identifier_from_fdp_leaves_updated_datasets_as_they_are(fdp, isolated_cli_runner, tmp_path):
+    catalog = existing_catalog(fdp)
+    config, csv = _xds_example_with_identifiers(tmp_path)
+    args = ["-c", str(config), "xds", "--input", str(csv), "map-xds", *FDP_ARGS, "-c", str(catalog)]
+
+    run(isolated_cli_runner, args)
+    run(isolated_cli_runner, [*args, "--identifier-from-fdp"])
+
+    datasets = list(fdp.of_type("dataset"))
+    assert len(datasets) == 4, "the rerun updated the datasets instead of adding them"
+    assert {_identifier(fdp, d) for d in datasets} == {f"https://www.example.com/img-123/ds-{x}" for x in "abcd"}
+    assert_fdp_consistent(fdp)
+
+
+def test_identifier_from_fdp_replaces_given_identifiers_of_created_datasets(fdp, isolated_cli_runner, tmp_path, caplog):
+    catalog = existing_catalog(fdp)
+    config, csv = _xds_example_with_identifiers(tmp_path)
+
+    run(
+        isolated_cli_runner,
+        [
+            "-c",
+            str(config),
+            "xds",
+            "--input",
+            str(csv),
+            "map-xds",
+            *FDP_ARGS,
+            "-c",
+            str(catalog),
+            "--identifier-from-fdp",
+        ],
+    )
+
+    for dataset in fdp.of_type("dataset"):
+        assert _identifier(fdp, dataset) == str(dataset)
+    assert "replaces the identifiers from the column mapped to 'identifier'" in caplog.text
+
+
+def test_identifier_from_fdp_reports_a_dataset_whose_identifier_could_not_be_set(fdp, isolated_cli_runner):
+    catalog = existing_catalog(fdp)
+    original_update = fdp.update_serialized
+
+    def refuse_update(resource_uri, metadata):
+        raise requests.HTTPError("500 Server Error")
+
+    fdp.update_serialized = refuse_update
+    args = [
+        "-c",
+        str(EXAMPLES / "xds" / "example_config.toml"),
+        "xds",
+        "--input",
+        str(EXAMPLES / "xds" / "input_example.csv"),
+        "map-xds",
+    ]
+
+    result = isolated_cli_runner.invoke(
+        cli_click, args + FDP_ARGS + ["-c", str(catalog), "--identifier-from-fdp"], catch_exceptions=False
+    )
+    fdp.update_serialized = original_update
+
+    assert result.exit_code == 1
+    assert "setting its identifier to its URL failed" in result.output
+    assert len(fdp.of_type("dataset")) == 4, "the datasets are created, and reported"
+
+
+def _push_generated_xds(fdp, runner, catalog):
+    args = [
+        "-c",
+        str(EXAMPLES / "xds" / "example_config.toml"),
+        "xds",
+        "--input",
+        str(EXAMPLES / "xds" / "input_example.csv"),
+        "map-xds",
+    ]
+    run(runner, args + FDP_ARGS + ["-c", str(catalog)])
+
+
+REPLACE_ARGS = ["fdp-replace-identifiers", "--fdp", FDP_URL, "-u", "user", "-p", "password", "-s", f"{FDP_URL}/sparql"]
+
+
+def test_replace_identifiers_updates_generated_identifiers_only(fdp, isolated_cli_runner):
+    # Arrange: 4 generated identifiers, and datasets whose identifier is given, or that are in another catalog
+    catalog = existing_catalog(fdp)
+    other_catalog = existing_catalog(fdp, title="Other catalog")
+    _push_generated_xds(fdp, isolated_cli_runner, catalog)
+    generated = set(fdp.of_type("dataset"))
+    given = URIRef("http://example.com/given")
+    for subject, identifier, parent in [
+        (given, "https://www.example.com/img-123/ds-given", catalog),
+        (
+            URIRef("http://example.com/elsewhere"),
+            "https://www.example.com/img-123/" + "0" * 8 + "-0000-4000-8000-" + "0" * 12,
+            other_catalog,
+        ),
+    ]:
+        graph = Graph()
+        graph.add((subject, RDF.type, DCAT.Dataset))
+        graph.add((subject, DCTERMS.identifier, Literal(identifier)))
+        graph.add((subject, DCTERMS.isPartOf, parent))
+        fdp.create_and_publish("dataset", graph)
+    before = {uri: _identifier(fdp, uri) for uri in fdp.of_type("dataset") if uri not in generated}
+
+    # Act
+    result = run(
+        isolated_cli_runner,
+        [
+            "-c",
+            str(EXAMPLES / "xds" / "example_config.toml"),
+            *REPLACE_ARGS,
+            "-c",
+            str(catalog),
+        ],
+    )
+
+    # Assert
+    assert "Updated the identifier of 4 dataset(s) to its URL" in result.output
+    for dataset in generated:
+        assert _identifier(fdp, dataset) == str(dataset)
+        assert_contact_point(fdp, dataset)
+    assert {uri: _identifier(fdp, uri) for uri in fdp.of_type("dataset") if uri not in generated} == before
+    assert len(fdp.of_type("dataset")) == 4 + 2
+    assert_fdp_consistent(fdp)
+
+
+def test_replace_identifiers_dry_run_changes_nothing(fdp, isolated_cli_runner):
+    catalog = existing_catalog(fdp)
+    _push_generated_xds(fdp, isolated_cli_runner, catalog)
+    before = {uri: _identifier(fdp, uri) for uri in fdp.of_type("dataset")}
+
+    result = run(
+        isolated_cli_runner,
+        ["-c", str(EXAMPLES / "xds" / "example_config.toml"), *REPLACE_ARGS, "-c", str(catalog), "--dry-run"],
+    )
+
+    assert "Would update the identifier of 4 dataset(s) to its URL" in result.output
+    assert {uri: _identifier(fdp, uri) for uri in fdp.of_type("dataset")} == before
+
+
+def test_replace_identifiers_can_be_run_again(fdp, isolated_cli_runner):
+    catalog = existing_catalog(fdp)
+    _push_generated_xds(fdp, isolated_cli_runner, catalog)
+    args = ["-c", str(EXAMPLES / "xds" / "example_config.toml"), *REPLACE_ARGS, "-c", str(catalog)]
+
+    run(isolated_cli_runner, args)
+    result = run(isolated_cli_runner, args)
+
+    assert "Updated the identifier of 0 dataset(s) to its URL" in result.output
+
+
+def test_replace_identifiers_with_the_prefix_option(fdp, isolated_cli_runner):
+    """The prefix is taken from the option when the configuration has none."""
+    catalog = existing_catalog(fdp)
+    _push_generated_xds(fdp, isolated_cli_runner, catalog)
+
+    result = run(
+        isolated_cli_runner,
+        [*REPLACE_ARGS, "-c", str(catalog), "--prefix", "https://www.example.com/img-123/", "--dry-run"],
+    )
+
+    assert "Would update the identifier of 4 dataset(s) to its URL" in result.output
+
+
+def test_replace_identifiers_with_another_prefix_finds_nothing(fdp, isolated_cli_runner):
+    catalog = existing_catalog(fdp)
+    _push_generated_xds(fdp, isolated_cli_runner, catalog)
+
+    result = run(isolated_cli_runner, [*REPLACE_ARGS, "-c", str(catalog), "--prefix", "https://other.example.com"])
+
+    assert "Updated the identifier of 0 dataset(s) to its URL" in result.output
+
+
+def test_replace_identifiers_reports_a_dataset_that_cannot_be_updated(fdp, isolated_cli_runner):
+    catalog = existing_catalog(fdp)
+    _push_generated_xds(fdp, isolated_cli_runner, catalog)
+    unreadable = sorted(fdp.of_type("dataset"))[0]
+    original_get = fdp.get
+
+    def get(url, headers, timeout):
+        if URIRef(url) == unreadable:
+            raise requests.HTTPError(f"500 Server Error: {url}")
+        return original_get(url, headers, timeout)
+
+    fdp.get = get
+
+    result = isolated_cli_runner.invoke(
+        cli_click,
+        ["-c", str(EXAMPLES / "xds" / "example_config.toml"), *REPLACE_ARGS, "-c", str(catalog)],
+        catch_exceptions=False,
+    )
+    fdp.get = original_get
+
+    assert result.exit_code == 1
+    assert "1 dataset(s) could not be updated" in result.output
+    assert _identifier(fdp, unreadable) != str(unreadable)
+    assert all(_identifier(fdp, d) == str(d) for d in fdp.of_type("dataset") if d != unreadable)

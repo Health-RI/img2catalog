@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 from fairclient.fdpclient import FDPClient
 from fairclient.sparqlclient import FDPSPARQLClient
 from fairclient.utils import rewrite_graph_subject
-from rdflib import DCAT, DCTERMS, RDF, Graph, Namespace, URIRef
+from rdflib import DCAT, DCTERMS, RDF, BNode, Graph, Literal, Namespace, URIRef
 from sempyro import LiteralField
 from SPARQLWrapper import BASIC
 from SPARQLWrapper.SPARQLExceptions import Unauthorized
@@ -24,6 +24,10 @@ INTERNAL_URI_PREFIX = "http://img2catalog.internal/"
 # updating a record. The FDP also adds the themes of the Datasets of a Catalog to it as dcat:themeTaxonomy.
 CHILD_LINKS = {"catalog": DCAT.dataset, "dataset": DCAT.distribution}
 FDP_MANAGED = {"catalog": [DCAT.themeTaxonomy]}
+
+
+# A UUID, as in the identifiers that are generated for datasets that have none
+UUID_PATTERN = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 
 
 # Raised by fairclient when the FDP catalog holds more than one dataset with the identifier that is looked up
@@ -101,6 +105,24 @@ def get_identifier_value(identifier: Union[str, LiteralField, None]) -> Optional
     return identifier
 
 
+def record_triples(graph: Graph, subject: URIRef) -> Graph:
+    """Return the triples that describe a record: those of the subject, and of the blank nodes (e.g. the contact
+    point) it points to, but not those of other records and containers that the FDP lists in the same response."""
+    record = Graph()
+    pending = [subject]
+    seen = set()
+    while pending:
+        node = pending.pop()
+        if node in seen:
+            continue
+        seen.add(node)
+        for triple in graph.triples((node, None, None)):
+            record.add(triple)
+            if isinstance(triple[2], BNode):
+                pending.append(triple[2])
+    return record
+
+
 def _sparql_string(value: str) -> str:
     """Quote a text as a SPARQL string literal."""
     return json.dumps(value, ensure_ascii=False)
@@ -132,6 +154,10 @@ class FDPOutput:
     update_catalog: bool
         Update the existing catalog (given with catalog_uri, or found by its title) with the mapped Catalog. Off by
         default, as that replaces the metadata of an existing catalog.
+    identifier_from_fdp: bool
+        Set the identifier of every Dataset that is created in the FDP to its URI in the FDP. The URI is only known once
+        the FDP has created the record, so the record is updated right after. Datasets that are updated are left as
+        they are.
 
     """
 
@@ -146,10 +172,12 @@ class FDPOutput:
         update_catalog: bool = False,
         sparql_username: Union[str, None] = None,
         sparql_password: Union[str, None] = None,
+        identifier_from_fdp: bool = False,
     ):
         self.config = config
         self.fdp = fdp
         self.update_catalog = update_catalog
+        self.identifier_from_fdp = identifier_from_fdp
         # The records that could not be pushed, which make the push fail after all records were tried
         self.failures: List[str] = []
         self._fdp_origins: Optional[Set[Tuple[str, str]]] = None
@@ -326,7 +354,11 @@ class FDPOutput:
             if self.sparqlclient and identifier:
                 found = self.find_dataset_uri(escape_sparql_string(identifier), catalog_uri)
                 fdp_uri = self.check_fdp_record_uri(found) if found else None
-            return self.push_record("dataset", graph, dataset["uri"], fdp_uri)
+            created = not fdp_uri
+            record_uri = self.push_record("dataset", graph, dataset["uri"], fdp_uri)
+            if created and self.identifier_from_fdp:
+                self.apply_identifier_from_fdp(record_uri)
+            return record_uri
         except Exception as e:
             hint = (
                 ". Remove the duplicate datasets with this identifier from the FDP catalog to update it again"
@@ -336,6 +368,105 @@ class FDPOutput:
             logger.warning("Error pushing dataset %s to FDP: %s%s", identifier, e, hint)
             self._fail(f"dataset {identifier}: {e}")
         return None
+
+    def apply_identifier_from_fdp(self, record_uri: URIRef) -> None:
+        """Set the identifier of a Dataset that was just created to its URI, and report it when that fails.
+
+        The Dataset exists in the FDP then, so it is still returned as pushed (its Distributions are pushed into it),
+        but the push is reported as failed, as its identifier is not the URI it was asked to be.
+        """
+        try:
+            self.set_identifier_to_record_url(record_uri)
+        except Exception as e:
+            logger.warning("Created dataset %s, but could not set its identifier to its URL: %s", record_uri, e)
+            self._fail(f"dataset {record_uri} was created, but setting its identifier to its URL failed: {e}")
+
+    def set_identifier_to_record_url(self, record_uri: Union[str, URIRef], record_type: str = "dataset") -> bool:
+        """Replace the identifier (dcterms:identifier) of a record in the FDP by its own URI.
+
+        The FDP assigns the URI (with a UUID) when it creates the record, so the identifier that is the URL of the
+        record can only be set after it exists. The record is read, updated and written back like an update of a
+        pushed record: the links to its children are kept, and it keeps its state (published or draft).
+
+        Returns
+        -------
+        bool
+            Whether the record was updated; False when its identifier already is its URI.
+        """
+        record_uri = URIRef(record_uri)
+        response = self.fdpclient.session.get(
+            str(record_uri), headers={"Accept": "text/turtle"}, timeout=self.fdpclient.timeout
+        )
+        response.raise_for_status()
+        existing = Graph().parse(data=response.text, format="turtle")
+        identifiers = {str(identifier) for identifier in existing.objects(record_uri, DCTERMS.identifier)}
+        if identifiers == {str(record_uri)}:
+            return False
+
+        graph = record_triples(existing, record_uri)
+        graph.remove((record_uri, DCTERMS.identifier, None))
+        graph.add((record_uri, DCTERMS.identifier, Literal(str(record_uri))))
+        self.keep_fdp_managed_links(record_type, record_uri, graph)
+        self.fdpclient.update_serialized(record_uri, graph)
+        logger.info("Set the identifier of %s %s to its URL", record_type, record_uri)
+        return True
+
+    def find_generated_identifiers(self, catalog_uri: URIRef, prefix: Optional[str] = None) -> List[str]:
+        """Find the Datasets in a catalog of the FDP with an identifier that is generated: the prefix followed by a
+        UUID (or just a UUID without a prefix), and that is not the URI of the Dataset yet.
+
+        Identifiers that were given, e.g. from a column of an XDS file, do not look like this and are not found.
+        """
+        if not self.sparqlclient:
+            raise FDPError("The SPARQL endpoint is needed to find the datasets in the FDP")
+        if prefix:
+            lead = f"{prefix.rstrip('/')}/"
+            pattern = (
+                f"FILTER(STRSTARTS(str(?identifier), {_sparql_string(lead)}))\n"
+                f'    FILTER(REGEX(STRAFTER(str(?identifier), {_sparql_string(lead)}), "^{UUID_PATTERN}$"))'
+            )
+        else:
+            pattern = f'FILTER(REGEX(str(?identifier), "^{UUID_PATTERN}$"))'
+        return self._query_subjects(
+            f"""PREFIX dcat: <http://www.w3.org/ns/dcat#>
+PREFIX dcterms: <http://purl.org/dc/terms/>
+
+SELECT DISTINCT ?subject
+WHERE {{
+    ?subject a dcat:Dataset ;
+        dcterms:isPartOf {URIRef(catalog_uri).n3()} ;
+        dcterms:identifier ?identifier .
+    FILTER(isLiteral(?identifier))
+    {pattern}
+    FILTER(str(?identifier) != str(?subject))
+}}"""
+        )
+
+    def replace_generated_identifiers(
+        self, catalog_uri: URIRef, prefix: Optional[str] = None, dry_run: bool = False
+    ) -> List[str]:
+        """Set the identifier of the Datasets in a catalog that have a generated identifier to their URI.
+
+        Returns the URIs of the Datasets that were (or, with dry_run, would be) updated. A Dataset that cannot be
+        updated is skipped and reported at the end with an FDPPushError, after all others were tried.
+        """
+        self.failures = []
+        replaced = []
+        for record_uri in self.find_generated_identifiers(catalog_uri, prefix):
+            if dry_run:
+                replaced.append(record_uri)
+                continue
+            try:
+                if self.set_identifier_to_record_url(record_uri):
+                    replaced.append(record_uri)
+            except Exception as e:
+                logger.warning("Could not set the identifier of %s to its URL: %s", record_uri, e)
+                self._fail(f"dataset {record_uri}: {e}")
+        if self.failures:
+            raise FDPPushError(
+                f"{len(self.failures)} dataset(s) could not be updated in the FDP: {'; '.join(self.failures)}"
+            )
+        return replaced
 
     def push_distribution(self, distribution: Dict, dataset_uri: URIRef) -> Optional[URIRef]:
         """Push a Distribution into its Dataset in the FDP, and return its URI in the FDP (None when it failed)."""

@@ -149,6 +149,31 @@ applies to pushes from XNAT and XDS. The exceptions are the errors above where n
 nothing is pushed, and the error is reported with exit code 1 as well. Check the exit code in scripts and schedulers to
 notice that the FDP is not up to date.
 
+#### Setting the identifier to the URL of the dataset in the FDP
+
+The FDP gives a dataset its own URI, with a UUID, when it creates it. A dataset that is pushed without an identifier gets
+a generated one (a prefix and another UUID), so the identifier that is the URL of the dataset in the FDP can only be set
+after the FDP has created it. There are two ways to do that.
+
+Use `--identifier-from-fdp` with the output `fdp`, to set the identifier of every dataset that is created in that run to
+its URL, right after it is created:
+```sh
+img2catalog -c examples/xds/example_config.toml xds --input examples/xds/input_example.csv map-xds fdp --fdp "https://fdp.example.com" -u "user" -p "password" -c "https://fdp.example.com/catalog/my-catalog" -s "https://sparql.example.com/repositories/fdp" --identifier-from-fdp
+```
+- Datasets that are already in the FDP and are updated by the run are left as they are.
+- With a column that is mapped to `identifier`, the identifiers you gave are replaced as well, for the datasets that are
+  created; a warning says so. A rerun then does not find those datasets by their given identifier.
+
+Or set the identifier of datasets that are in the FDP already, with `fdp-replace-identifiers`. It replaces the generated
+identifiers of the datasets in a catalog, which are the prefix followed by a UUID, by the URL of the dataset. Identifiers
+that were given are left as they are. The prefix is the `identifier` of the `[dataset]` configuration, or `--prefix`.
+```sh
+img2catalog -c examples/xds/example_config.toml fdp-replace-identifiers --fdp "https://fdp.example.com" -u "user" -p "password" -c "https://fdp.example.com/catalog/my-catalog" -s "https://sparql.example.com/repositories/fdp" --dry-run
+```
+Without `--dry-run` the datasets are updated; with it, the datasets that would be updated are listed. Rerunning it
+changes nothing more. A dataset that cannot be updated is reported at the end, and the command exits with an error. The
+links of a dataset to its distributions and its published state are kept.
+
 ### Configuration XNAT
 
 A number of configuration options are available through the command line interface (CLI). To get an overview of these
