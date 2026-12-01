@@ -1,0 +1,75 @@
+# Source: https://github.com/Health-RI/FairDataPointSchemaTool/blob/master/Properties.yaml
+---
+schemas:
+  #The FDP shape files are constructed using the files in the PiecesShape folder.
+  Catalog:
+    - "Catalog.ttl"
+    - "Agent.ttl"
+    - "Kind.ttl"
+    - "PeriodOfTime.ttl"
+  Dataset:
+    - "Dataset.ttl"
+    - "Agent.ttl"
+    - "Kind.ttl"
+    - "PeriodOfTime.ttl"
+    - "Attribution.ttl"
+    - "Identifier.ttl"
+    - "QualityCertificate.ttl"
+    - "Relationship.ttl"
+  Dataset Series:
+    - "DatasetSeries.ttl"
+    - "Agent.ttl"
+    - "PeriodOfTime.ttl"
+    - "Kind.ttl"
+  Resource:
+    - "Resource.ttl"
+  Distribution:
+    - "Distribution.ttl"
+    - "PeriodOfTime.ttl"
+    - "Checksum.ttl"
+  Data Service:
+    - "DataService.ttl"
+    - "Agent.ttl"
+    - "Kind.ttl"
+    - "Identifier.ttl"
+# Some schemas are extending the Resource schema.
+parentChild:
+  Resource:
+    - "Dataset"
+    - "Catalog"
+    - "Data Service"
+#the resources for the FDP, note we are using Parent relation instead of Childeren (as the FDP does)
+resources:
+  Dataset Series:
+    parentResource: "Dataset"
+    parentRelationIri: "http://www.w3.org/ns/dcat#inSeries"
+    schema: "Dataset Series"
+  Sample Distribution:
+    parentResource: "Dataset"
+    parentRelationIri: "http://www.w3.org/ns/adms#sample"
+    schema: "Distribution"
+  Analytics Distribution:
+    parentResource: "Dataset"
+    parentRelationIri: "http://healthdataportal.eu/ns/health#analytics"
+    schema: "Distribution"
+  Data Service:
+    parentResource: "Distribution"
+    parentRelationIri: "http://www.w3.org/ns/dcat#accessService"
+    schema: "Data Service"
+schemasToPublish:
+  - "Resource"
+  - "Catalog"
+  - "Dataset"
+  - "Dataset Series"
+  - "Distribution"
+  - "Data Service"
+schemaVersion: "2.0.0"
+#Location of the shapes files used for uploading to FDP.
+inputDir: "https://raw.githubusercontent.com/Health-RI/health-ri-metadata/v2.0.3/Formalisation(shacl)/Core/PiecesShape/"
+#for use with the template option, uses Excel template to generate shapes files (Health-ri use only!)
+templateDir: "C:\\Users\\PatrickDekker(Health\\templates\\"
+outputRoot: "C:\\Users\\PatrickDekker(Health\\IdeaProjects\\health-ri-metadata\\Formalisation(shacl)\\\
+  Core\\"
+piecesDir: "PiecesShape"
+fairDataPointDir: "FairDataPointShape"
+validationDir: "ValidationShape"

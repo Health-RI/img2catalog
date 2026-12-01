@@ -1,0 +1,140 @@
+# Two Health-RI FAIR Data Points: v2.0.3 of the metadata model and v2.1.0.
+# Shared by the dev setups of the inputs (xds/, later xnat/ and ega/), which include this file.
+name: img2catalog-dev
+
+services:
+    # FDP with Health-RI metadata model v2.0.3
+    fdp-v203.test:
+        image: fairdata/fairdatapoint:1.18.1
+        depends_on:
+            - mongo-v203
+            - graphdb-v203
+            - graphdb-import-v203
+        volumes:
+            - ./application-v203.yml:/fdp/application.yml:ro
+        healthcheck:
+            test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://localhost/" ]
+            interval: 5s
+            timeout: 5s
+            retries: 60
+
+    fdp-client-v203:
+        image: healthri/fdp-client:1.0.16
+        depends_on:
+            - fdp-v203.test
+        ports:
+            - 8081:80
+        environment:
+            - FDP_HOST=fdp-v203.test
+
+    mongo-v203:
+        image: mongo:4.0.12
+        volumes:
+            - mongo-data-v203:/data/db
+
+    graphdb-v203:
+        image: ontotext/graphdb:10.8.2
+        ports:
+            - 7201:7200
+        volumes:
+            - graphdb-data-v203:/opt/graphdb/home
+
+    graphdb-import-v203:
+        image: ontotext/graphdb:10.8.2
+        depends_on:
+            - graphdb-v203
+        volumes:
+            - graphdb-data-v203:/opt/graphdb/home
+            - ./graphdb:/var/graphdb/import:ro
+        entrypoint: [ "/opt/graphdb/dist/bin/importrdf" ]
+        command: [ "preload", "-Dgraphdb.home=/opt/graphdb/home", "-f", "-c", "/var/graphdb/import/repo-config.ttl", "/var/graphdb/import/data.ttl" ]
+
+    # Loads the SHACL shapes of the metadata model into the FDP; it fetches them from GitHub (inputDir).
+    # It exits 0 even when it fails, so check its log.
+    schema-tool-v203:
+        image: healthri/fdp-schema-update-tool:1.0.6
+        depends_on:
+            fdp-v203.test:
+                condition: service_healthy
+        volumes:
+            - ./properties-v2.0.3.yaml:/opt/app/Properties.yaml:ro
+        command: [ "-h", "http://fdp-v203.test", "-u", "albert.einstein@example.com", "-p", "password" ]
+
+    # FDP with Health-RI metadata model v2.1.0
+    fdp-v210.test:
+        image: fairdata/fairdatapoint:1.18.1
+        depends_on:
+            - mongo-v210
+            - graphdb-v210
+            - graphdb-import-v210
+        volumes:
+            - ./application-v210.yml:/fdp/application.yml:ro
+        healthcheck:
+            test: [ "CMD", "wget", "-q", "-O", "/dev/null", "http://localhost/" ]
+            interval: 5s
+            timeout: 5s
+            retries: 60
+
+    fdp-client-v210:
+        image: healthri/fdp-client:1.0.16
+        depends_on:
+            - fdp-v210.test
+        ports:
+            - 8082:80
+        environment:
+            - FDP_HOST=fdp-v210.test
+
+    mongo-v210:
+        image: mongo:4.0.12
+        volumes:
+            - mongo-data-v210:/data/db
+
+    graphdb-v210:
+        image: ontotext/graphdb:10.8.2
+        ports:
+            - 7202:7200
+        volumes:
+            - graphdb-data-v210:/opt/graphdb/home
+
+    graphdb-import-v210:
+        image: ontotext/graphdb:10.8.2
+        depends_on:
+            - graphdb-v210
+        volumes:
+            - graphdb-data-v210:/opt/graphdb/home
+            - ./graphdb:/var/graphdb/import:ro
+        entrypoint: [ "/opt/graphdb/dist/bin/importrdf" ]
+        command: [ "preload", "-Dgraphdb.home=/opt/graphdb/home", "-f", "-c", "/var/graphdb/import/repo-config.ttl", "/var/graphdb/import/data.ttl" ]
+
+    # Loads the SHACL shapes of the metadata model into the FDP; it fetches them from GitHub (inputDir).
+    # It exits 0 even when it fails, so check its log.
+    schema-tool-v210:
+        image: healthri/fdp-schema-update-tool:1.0.6
+        depends_on:
+            fdp-v210.test:
+                condition: service_healthy
+        volumes:
+            - ./properties-v2.1.0.yaml:/opt/app/Properties.yaml:ro
+        command: [ "-h", "http://fdp-v210.test", "-u", "albert.einstein@example.com", "-p", "password" ]
+
+    # Creates one catalog per FDP and writes its URI to the fdp-seed volume
+    seed-catalogs:
+        image: img2catalog:dev
+        build: ../..
+        user: root
+        depends_on:
+            schema-tool-v203:
+                condition: service_completed_successfully
+            schema-tool-v210:
+                condition: service_completed_successfully
+        volumes:
+            - ./seed:/dev-setup/seed:ro
+            - fdp-seed:/seed
+        entrypoint: [ "python", "/dev-setup/seed/seed_catalogs.py" ]
+
+volumes:
+    mongo-data-v203:
+    mongo-data-v210:
+    graphdb-data-v203:
+    graphdb-data-v210:
+    fdp-seed:

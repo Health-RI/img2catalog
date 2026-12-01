@@ -1,0 +1,14 @@
+instance:
+    clientUrl: http://localhost:8082
+    persistentUrl: http://fdp-v210.test
+
+spring:
+    data:
+        mongodb:
+            uri: mongodb://mongo-v210:27017/fdp
+
+repository:
+    type: 4
+    graphDb:
+        url: http://graphdb-v210:7200
+        repository: fdp
