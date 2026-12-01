@@ -5,7 +5,13 @@ from fairclient.fdpclient import FDPClient
 from rdflib import DCTERMS, URIRef
 from SPARQLWrapper.SPARQLExceptions import Unauthorized
 
-from img2catalog.outputs.fdp import FDPCatalogError, FDPOutput, FDPPushError, FDPSPARQLAuthError
+from img2catalog.outputs.fdp import (
+    FDPCatalogError,
+    FDPOutput,
+    FDPPushError,
+    FDPSPARQLAuthError,
+    FDPSPARQLInsecureError,
+)
 
 
 @patch.object(FDPOutput, "push_record", return_value=URIRef("http://fdp.example.com/dataset/1"))
@@ -94,7 +100,7 @@ def test_sparql_credentials_use_basic_auth(mock_fdp_client):
         fdp="http://localhost",
         fdp_username=None,
         fdp_password=None,
-        sparql="http://sparql.example.com/repositories/fdp",
+        sparql="https://sparql.example.com/repositories/fdp",
         sparql_username="user",
         sparql_password="secret",
     )
@@ -103,6 +109,37 @@ def test_sparql_credentials_use_basic_auth(mock_fdp_client):
     assert sparql.user == "user"
     assert sparql.passwd == "secret"
     assert sparql.http_auth == "BASIC"
+
+
+@pytest.mark.parametrize("sparql", ["http://sparql.example.com/repositories/fdp", "sparql.example.com/fdp"])
+@patch.object(FDPClient, "__init__", return_value=None)
+def test_sparql_credentials_refused_without_https(mock_fdp_client, sparql):
+    """Basic auth sends the credentials in clear text, so they are only sent to an HTTPS endpoint"""
+    with pytest.raises(FDPSPARQLInsecureError, match="HTTPS"):
+        FDPOutput(
+            {},
+            fdp="http://localhost",
+            fdp_username=None,
+            fdp_password=None,
+            sparql=sparql,
+            sparql_username="user",
+            sparql_password="secret",
+        )
+
+
+@patch.object(FDPClient, "__init__", return_value=None)
+def test_sparql_https_scheme_is_case_insensitive(mock_fdp_client):
+    fdp_output = FDPOutput(
+        {},
+        fdp="http://localhost",
+        fdp_username=None,
+        fdp_password=None,
+        sparql="HTTPS://sparql.example.com/repositories/fdp",
+        sparql_username="user",
+        sparql_password="secret",
+    )
+
+    assert fdp_output.sparqlclient.sparql.user == "user"
 
 
 @patch.object(FDPClient, "__init__", return_value=None)

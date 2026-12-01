@@ -46,6 +46,10 @@ class FDPSPARQLAuthError(FDPError):
     """The SPARQL endpoint refused the query, as it needs (other) credentials than the ones given."""
 
 
+class FDPSPARQLInsecureError(FDPError):
+    """SPARQL credentials were given for an endpoint without HTTPS, where Basic auth would send them in clear text."""
+
+
 class FDPRecordOriginError(FDPError):
     """A record found with SPARQL is not on the FDP, so no authenticated request is sent to it."""
 
@@ -104,7 +108,8 @@ class FDPOutput:
     sparql: Union[str, None]
         URL to the SparQL endpoint
     sparql_username: Union[str, None]
-        Username for the SPARQL endpoint, sent with HTTP Basic auth (e.g. for GraphDB). Not the FDP login.
+        Username for the SPARQL endpoint, sent with HTTP Basic auth (e.g. for GraphDB). Not the FDP login. Only
+        accepted for an HTTPS endpoint, as Basic auth sends the credentials in clear text.
     sparql_password: Union[str, None]
         Password for the SPARQL endpoint
     update_catalog: bool
@@ -131,13 +136,19 @@ class FDPOutput:
         # The records that could not be pushed, which make the push fail after all records were tried
         self.failures: List[str] = []
         self._fdp_origins: Optional[Set[Tuple[str, str]]] = None
-
         self.fdpclient = FDPClient(self.fdp, fdp_username, fdp_password)
-
         self.sparqlclient = None
+
         if sparql:
+            has_credentials = bool(sparql_username and sparql_password)
+            url_protocol = urlsplit(str(sparql)).scheme.lower()
+            if has_credentials and url_protocol != "https":
+                # Basic auth only encodes the credentials, so over HTTP anyone on the network can read them
+                raise FDPSPARQLInsecureError(
+                    f"Refusing to send the SPARQL credentials to {sparql}: give an HTTPS URL for the SPARQL endpoint"
+                )
             self.sparqlclient = FDPSPARQLClient(sparql)
-            if sparql_username or sparql_password:
+            if has_credentials:
                 self.sparqlclient.sparql.setHTTPAuth(BASIC)
                 self.sparqlclient.sparql.setCredentials(sparql_username, sparql_password)
 

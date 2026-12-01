@@ -273,7 +273,10 @@ def output_rdf(ctx: click.Context, output: click.Path, format: str):
     envvar=SPARQL_USER_ENV,
     type=str,
     default=None,
-    help="Username of the SPARQL endpoint (e.g. GraphDB), sent with HTTP Basic auth. Not the FDP login.",
+    help=(
+        "Username of the SPARQL endpoint (e.g. GraphDB), sent with HTTP Basic auth. Not the FDP login. "
+        "Requires an HTTPS SPARQL URL."
+    ),
 )
 @click.option(
     "--sparql-password",
@@ -299,19 +302,18 @@ def output_fdp(
     config = ctx.obj["config"]
     mapped_objects = ctx.obj["mapped_objects"]
 
-    fdp_output = FDPOutput(
-        config,
-        fdp,
-        username,
-        password,
-        catalog_uri=catalog,
-        sparql=sparql,
-        update_catalog=update_catalog,
-        sparql_username=sparql_username,
-        sparql_password=sparql_password,
-    )
-
     try:
+        fdp_output = FDPOutput(
+            config,
+            fdp,
+            username,
+            password,
+            catalog_uri=catalog,
+            sparql=sparql,
+            update_catalog=update_catalog,
+            sparql_username=sparql_username,
+            sparql_password=sparql_password,
+        )
         fdp_output.push_to_fdp(mapped_objects)
     except FDPError as e:
         # Exit with an error, so that scripts and schedulers notice that the FDP is not up to date

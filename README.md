@@ -109,7 +109,7 @@ published if it was still a draft.
 
 When the SPARQL endpoint needs a login (e.g. a secured GraphDB repository answers `Unauthorized`), give its own
 credentials with `--sparql-username` and `--sparql-password`. These are sent with HTTP Basic auth and are separate from
-the FDP login (`-u`/`-p`).
+the FDP login (`-u`/`-p`). Only accepted for an `https://` SPARQL URL.
 
 #### Example: pushing EGA datasets to the FDP
 

@@ -332,7 +332,7 @@ def test_fdp_cli_sparql_credentials_env(connect, mock_fdp_client, isolated_cli_r
     monkeypatch.setenv(FDP_USER_ENV, "userFDP")
     monkeypatch.setenv(FDP_PASS_ENV, "passwordFDP")
     monkeypatch.setenv(FDP_SERVER_ENV, "http://fdp.example.com")
-    monkeypatch.setenv(SPARQL_ENV, "http://sparql.example.com")
+    monkeypatch.setenv(SPARQL_ENV, "https://sparql.example.com")
     monkeypatch.setenv(SPARQL_USER_ENV, "userSPARQL")
     monkeypatch.setenv(SPARQL_PASS_ENV, "passwordSPARQL")
 
@@ -342,6 +342,30 @@ def test_fdp_cli_sparql_credentials_env(connect, mock_fdp_client, isolated_cli_r
     kwargs = mock_fdp_output.call_args.kwargs
     assert kwargs["sparql_username"] == "userSPARQL"
     assert kwargs["sparql_password"] == "passwordSPARQL"
+
+
+@patch("fairclient.fdpclient.FDPClient.__init__", return_value=None)
+@patch("xnat.connect")
+def test_fdp_cli_sparql_credentials_refused_over_http(connect, mock_fdp_client, isolated_cli_runner, monkeypatch):
+    """SPARQL credentials for an HTTP endpoint stop the push with an error message, not a traceback"""
+    monkeypatch.setenv(XNAT_HOST_ENV, "http://example.com")
+    monkeypatch.setenv(FDP_USER_ENV, "userFDP")
+    monkeypatch.setenv(FDP_PASS_ENV, "passwordFDP")
+    monkeypatch.setenv(FDP_SERVER_ENV, "http://fdp.example.com")
+    monkeypatch.setenv(SPARQL_ENV, "http://sparql.example.com")
+    monkeypatch.setenv(SPARQL_USER_ENV, "userSPARQL")
+    monkeypatch.setenv(SPARQL_PASS_ENV, "passwordSPARQL")
+
+    with patch("img2catalog.cli_app.FDPOutput.push_to_fdp") as mock_push:
+        result = isolated_cli_runner.invoke(
+            cli_click, ["xnat", "map-xnat-hriv2", "fdp", "-c", "http://catalog.example.com"]
+        )
+
+    assert result.exit_code == 1
+    assert "HTTPS" in result.output
+    # A ClickException exits the CLI; any other exception means a traceback
+    assert isinstance(result.exception, SystemExit)
+    mock_push.assert_not_called()
 
 
 @patch("img2catalog.outputs.fdp.FDPOutput.__init__")
