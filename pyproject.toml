@@ -34,8 +34,7 @@ dependencies = [
   "sparqlwrapper~=2.0",
   # Pinned: the FDP output uses FDPClient internals (session, timeout) and methods that a release may change.
   # v2.0.0 needs Python >= 3.11 and is not on PyPI yet; older Pythons fall back to 1.0.x from PyPI.
-  "fairclient @ git+https://github.com/Health-RI/fairclient@v2.0.0 ; python_version >= '3.11'",
-  "fairclient >= 1.0.1, < 1.1 ; python_version < '3.11'",
+  "fairclient >= 1.0.1, < 1.1",
   "pandas >= 2.0.0",
   "requests >= 2.34.2 ; python_version >= '3.10'",
   "requests >= 2.32.0 ; python_version < '3.10'",
