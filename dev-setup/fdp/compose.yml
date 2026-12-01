@@ -7,7 +7,7 @@ name: img2catalog-dev
 services:
     # FDP with Health-RI metadata model v2.0.3
     fdp-v203.test:
-        image: fairdata/fairdatapoint:1.18.1
+        image: fairdata/fairdatapoint:1.19.1
         depends_on:
             - mongo-v203
             - graphdb-v203
@@ -30,7 +30,7 @@ services:
             - FDP_HOST=fdp-v203.test
 
     mongo-v203:
-        image: mongo:4.0.12
+        image: mongo:7.0
         volumes:
             - mongo-data-v203:/data/db
 
@@ -64,7 +64,7 @@ services:
 
     # FDP with Health-RI metadata model v2.1.0
     fdp-v210.test:
-        image: fairdata/fairdatapoint:1.18.1
+        image: fairdata/fairdatapoint:1.19.1
         depends_on:
             - mongo-v210
             - graphdb-v210
@@ -87,7 +87,7 @@ services:
             - FDP_HOST=fdp-v210.test
 
     mongo-v210:
-        image: mongo:4.0.12
+        image: mongo:7.0
         volumes:
             - mongo-data-v210:/data/db
 

@@ -1,6 +1,7 @@
 # Development setup
 
-Local FAIR Data Points (FDPs) to test img2catalog against.
+Local FAIR Data Points (FDPs 1.19.1, MongoDB 7.0) to test img2catalog against. img2catalog runs on the host; use
+Python 3.11 or higher there to test with fairclient v2.0.0.
 
 | FDP | Health-RI model | UI | GraphDB |
 |---|---|---|---|
