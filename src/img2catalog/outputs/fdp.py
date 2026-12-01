@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 from fairclient.fdpclient import FDPClient
 from fairclient.sparqlclient import FDPSPARQLClient
 from fairclient.utils import rewrite_graph_subject
-from rdflib import DCAT, DCTERMS, RDF, BNode, Graph, Literal, Namespace, URIRef
+from rdflib import DCAT, DCTERMS, RDF, Graph, Literal, Namespace, URIRef
 from sempyro import LiteralField
 from SPARQLWrapper import BASIC
 from SPARQLWrapper.SPARQLExceptions import Unauthorized
@@ -99,24 +99,6 @@ def get_identifier_value(identifier: Union[str, LiteralField, None]) -> Optional
     if isinstance(identifier, LiteralField):
         return identifier.value
     return identifier
-
-
-def record_triples(graph: Graph, subject: URIRef) -> Graph:
-    """Return the triples that describe a record: those of the subject, and of the blank nodes (e.g. the contact
-    point) it points to, but not those of other records and containers that the FDP lists in the same response."""
-    record = Graph()
-    pending = [subject]
-    seen = set()
-    while pending:
-        node = pending.pop()
-        if node in seen:
-            continue
-        seen.add(node)
-        for triple in graph.triples((node, None, None)):
-            record.add(triple)
-            if isinstance(triple[2], BNode):
-                pending.append(triple[2])
-    return record
 
 
 def _sparql_string(value: str) -> str:
@@ -351,9 +333,11 @@ class FDPOutput:
                 found = self.find_dataset_uri(escape_sparql_string(identifier), catalog_uri)
                 fdp_uri = self.check_fdp_record_uri(found) if found else None
             created = not fdp_uri
+            # The record is created with this graph, so the graph is kept as it is for setting the identifier
+            sent = Graph() + graph if created and self.identifier_from_fdp else None
             record_uri = self.push_record("dataset", graph, dataset["uri"], fdp_uri)
-            if created and self.identifier_from_fdp:
-                self.apply_identifier_from_fdp(record_uri)
+            if sent is not None:
+                self.apply_identifier_from_fdp(sent, dataset["uri"], record_uri)
             return record_uri
         except Exception as e:
             hint = (
@@ -365,47 +349,26 @@ class FDPOutput:
             self._fail(f"dataset {identifier}: {e}")
         return None
 
-    def apply_identifier_from_fdp(self, record_uri: URIRef) -> None:
+    def apply_identifier_from_fdp(self, graph: Graph, subject: URIRef, record_uri: URIRef) -> None:
         """Set the identifier of a Dataset that was just created to its URI, and report it when that fails.
 
-        The Dataset exists in the FDP then, so it is still returned as pushed (its Distributions are pushed into it),
-        but the push is reported as failed, as its identifier is not the URI it was asked to be.
+        The FDP gives the record its URI when it creates it, so the identifier that is that URL is set afterwards, by
+        updating the record with the graph it was created with, with its URI as subject and as identifier. The record
+        is new, so it has no links to children that the update would remove, and it keeps its state.
+
+        The Dataset exists in the FDP, so it is still returned as pushed (its Distributions are pushed into it), but
+        the push is reported as failed when its identifier is not the URI it was asked to be.
         """
         try:
-            self.set_identifier_to_record_url(record_uri)
+            updated = Graph() + graph
+            rewrite_graph_subject(updated, subject, record_uri)
+            updated.remove((record_uri, DCTERMS.identifier, None))
+            updated.add((record_uri, DCTERMS.identifier, Literal(str(record_uri))))
+            self.fdpclient.update_serialized(record_uri, updated)
+            logger.info("Set the identifier of dataset %s to its URL", record_uri)
         except Exception as e:
             logger.warning("Created dataset %s, but could not set its identifier to its URL: %s", record_uri, e)
             self._fail(f"dataset {record_uri} was created, but setting its identifier to its URL failed: {e}")
-
-    def set_identifier_to_record_url(self, record_uri: Union[str, URIRef], record_type: str = "dataset") -> bool:
-        """Replace the identifier (dcterms:identifier) of a record in the FDP by its own URI.
-
-        The FDP assigns the URI (with a UUID) when it creates the record, so the identifier that is the URL of the
-        record can only be set after it exists. The record is read, updated and written back like an update of a
-        pushed record: the links to its children are kept, and it keeps its state (published or draft).
-
-        Returns
-        -------
-        bool
-            Whether the record was updated; False when its identifier already is its URI.
-        """
-        record_uri = URIRef(record_uri)
-        response = self.fdpclient.session.get(
-            str(record_uri), headers={"Accept": "text/turtle"}, timeout=self.fdpclient.timeout
-        )
-        response.raise_for_status()
-        existing = Graph().parse(data=response.text, format="turtle")
-        identifiers = {str(identifier) for identifier in existing.objects(record_uri, DCTERMS.identifier)}
-        if identifiers == {str(record_uri)}:
-            return False
-
-        graph = record_triples(existing, record_uri)
-        graph.remove((record_uri, DCTERMS.identifier, None))
-        graph.add((record_uri, DCTERMS.identifier, Literal(str(record_uri))))
-        self.keep_fdp_managed_links(record_type, record_uri, graph)
-        self.fdpclient.update_serialized(record_uri, graph)
-        logger.info("Set the identifier of %s %s to its URL", record_type, record_uri)
-        return True
 
     def push_distribution(self, distribution: Dict, dataset_uri: URIRef) -> Optional[URIRef]:
         """Push a Distribution into its Dataset in the FDP, and return its URI in the FDP (None when it failed)."""

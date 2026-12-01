@@ -199,25 +199,42 @@ def test_push_dataset_looks_up_an_escaped_identifier(mock_fdp_client):
 
 
 @patch.object(FDPClient, "__init__", return_value=None)
-def test_set_identifier_to_record_url_keeps_the_links_to_children_and_the_state(mock_fdp_client):
-    # Arrange: a dataset with a distribution in the FDP, and a draft state that must stay as it is
+def test_apply_identifier_from_fdp_updates_the_created_record_without_reading_it(mock_fdp_client):
+    # Arrange: a dataset that was just created from this graph, in a catalog
     fdp_output = FDPOutput({}, fdp="http://localhost", fdp_username=None, fdp_password=None)
     fdp = connect_fake_fdp(fdp_output)
     catalog = fdp.create_and_publish("catalog", _record(DCAT.Catalog, "http://example.com/catalog", FDP_ROOT, "x"))
-    dataset = fdp.create_and_publish("dataset", _record(DCAT.Dataset, "http://example.com/ds", catalog, "old-id"))
-    distribution = fdp.create_and_publish("distribution", _record(DCAT.Distribution, "http://example.com/d", dataset))
-    assert (dataset, DCAT.distribution, distribution) in fdp.records[dataset]
+    internal = URIRef("http://img2catalog.internal/dataset/1")
+    sent = _record(DCAT.Dataset, internal, catalog, "https://example.com/prefix/generated")
+    record = fdp.create_and_publish("dataset", sent)
+    fdp.get = MagicMock(side_effect=AssertionError("the record must not be read to set its identifier"))
 
     # Act
-    updated = fdp_output.set_identifier_to_record_url(dataset)
+    fdp_output.apply_identifier_from_fdp(sent, internal, record)
 
     # Assert
-    assert updated
-    assert [str(i) for i in fdp.records[dataset].objects(dataset, DCTERMS.identifier)] == [str(dataset)]
-    assert (dataset, DCAT.distribution, distribution) in fdp.records[dataset]
-    assert (catalog, DCAT.dataset, dataset) in fdp.records[catalog]
-    assert fdp.states[dataset] == "PUBLISHED"
-    assert fdp_output.set_identifier_to_record_url(dataset) is False
+    assert fdp_output.failures == []
+    assert [str(i) for i in fdp.records[record].objects(record, DCTERMS.identifier)] == [str(record)]
+    assert fdp.records[record].value(record, DCTERMS.isPartOf) == catalog
+    assert (catalog, DCAT.dataset, record) in fdp.records[catalog]
+    assert fdp.states[record] == "PUBLISHED"
+    assert not [t for t in fdp.records[record] if "img2catalog.internal" in str(t)]
+
+
+@patch.object(FDPClient, "__init__", return_value=None)
+def test_apply_identifier_from_fdp_reports_a_failed_update(mock_fdp_client):
+    fdp_output = FDPOutput({}, fdp="http://localhost", fdp_username=None, fdp_password=None)
+    fdp = connect_fake_fdp(fdp_output)
+    catalog = fdp.create_and_publish("catalog", _record(DCAT.Catalog, "http://example.com/catalog", FDP_ROOT, "x"))
+    internal = URIRef("http://img2catalog.internal/dataset/1")
+    sent = _record(DCAT.Dataset, internal, catalog, "generated")
+    record = fdp.create_and_publish("dataset", sent)
+    fdp.update_serialized = MagicMock(side_effect=ConnectionError("FDP not reachable"))
+
+    fdp_output.apply_identifier_from_fdp(sent, internal, record)
+
+    assert len(fdp_output.failures) == 1
+    assert "setting its identifier to its URL failed" in fdp_output.failures[0]
 
 
 def _record(record_class, subject, parent, identifier=None):
