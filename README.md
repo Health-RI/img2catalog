@@ -19,6 +19,9 @@ to an RDF file, or pushing it to a [FAIR Data Point (FDP)](https://www.fairdatap
 pip install img2catalog
 ```
 
+On Python 3.11 and higher, the FDP output uses [fairclient](https://github.com/Health-RI/fairclient) v2.0.0, installed
+from GitHub (tag `v2.0.0`) as it is not on PyPI yet. Older Python versions use fairclient 1.0.x from PyPI.
+
 ## Docker
 
 A pre-built Docker image is available on GitHub Container Registry:
