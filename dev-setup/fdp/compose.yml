@@ -6,7 +6,7 @@ name: img2catalog-dev
 
 services:
     # FDP with Health-RI metadata model v2.0.3
-    fdp-v203.test:
+    fdp-v203:
         image: fairdata/fairdatapoint:1.19.1
         depends_on:
             - mongo-v203
@@ -23,11 +23,11 @@ services:
     fdp-client-v203:
         image: healthri/fdp-client:1.0.16
         depends_on:
-            - fdp-v203.test
+            - fdp-v203
         ports:
             - 8081:80
         environment:
-            - FDP_HOST=fdp-v203.test
+            - FDP_HOST=fdp-v203
 
     mongo-v203:
         image: mongo:8.0
@@ -56,14 +56,14 @@ services:
     schema-tool-v203:
         image: healthri/fdp-schema-update-tool:1.0.6
         depends_on:
-            fdp-v203.test:
+            fdp-v203:
                 condition: service_healthy
         volumes:
             - ./properties-v2.0.3.yaml:/opt/app/Properties.yaml:ro
-        command: [ "-h", "http://fdp-v203.test", "-u", "albert.einstein@example.com", "-p", "password" ]
+        command: [ "-h", "http://fdp-v203", "-u", "albert.einstein@example.com", "-p", "password" ]
 
     # FDP with Health-RI metadata model v2.1.0
-    fdp-v210.test:
+    fdp-v210:
         image: fairdata/fairdatapoint:1.19.1
         depends_on:
             - mongo-v210
@@ -80,11 +80,11 @@ services:
     fdp-client-v210:
         image: healthri/fdp-client:1.0.16
         depends_on:
-            - fdp-v210.test
+            - fdp-v210
         ports:
             - 8082:80
         environment:
-            - FDP_HOST=fdp-v210.test
+            - FDP_HOST=fdp-v210
 
     mongo-v210:
         image: mongo:8.0
@@ -113,11 +113,11 @@ services:
     schema-tool-v210:
         image: healthri/fdp-schema-update-tool:1.0.6
         depends_on:
-            fdp-v210.test:
+            fdp-v210:
                 condition: service_healthy
         volumes:
             - ./properties-v2.1.0.yaml:/opt/app/Properties.yaml:ro
-        command: [ "-h", "http://fdp-v210.test", "-u", "albert.einstein@example.com", "-p", "password" ]
+        command: [ "-h", "http://fdp-v210", "-u", "albert.einstein@example.com", "-p", "password" ]
 
 volumes:
     mongo-data-v203:
