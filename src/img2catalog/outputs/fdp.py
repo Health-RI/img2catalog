@@ -26,10 +26,6 @@ CHILD_LINKS = {"catalog": DCAT.dataset, "dataset": DCAT.distribution}
 FDP_MANAGED = {"catalog": [DCAT.themeTaxonomy]}
 
 
-# A UUID, as in the identifiers that are generated for datasets that have none
-UUID_PATTERN = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
-
-
 # Raised by fairclient when the FDP catalog holds more than one dataset with the identifier that is looked up
 DUPLICATE_DATASET_MESSAGE = "More than one result"
 
@@ -410,63 +406,6 @@ class FDPOutput:
         self.fdpclient.update_serialized(record_uri, graph)
         logger.info("Set the identifier of %s %s to its URL", record_type, record_uri)
         return True
-
-    def find_generated_identifiers(self, catalog_uri: URIRef, prefix: Optional[str] = None) -> List[str]:
-        """Find the Datasets in a catalog of the FDP with an identifier that is generated: the prefix followed by a
-        UUID (or just a UUID without a prefix), and that is not the URI of the Dataset yet.
-
-        Identifiers that were given, e.g. from a column of an XDS file, do not look like this and are not found.
-        """
-        if not self.sparqlclient:
-            raise FDPError("The SPARQL endpoint is needed to find the datasets in the FDP")
-        if prefix:
-            lead = f"{prefix.rstrip('/')}/"
-            pattern = (
-                f"FILTER(STRSTARTS(str(?identifier), {_sparql_string(lead)}))\n"
-                f'    FILTER(REGEX(STRAFTER(str(?identifier), {_sparql_string(lead)}), "^{UUID_PATTERN}$"))'
-            )
-        else:
-            pattern = f'FILTER(REGEX(str(?identifier), "^{UUID_PATTERN}$"))'
-        return self._query_subjects(
-            f"""PREFIX dcat: <http://www.w3.org/ns/dcat#>
-PREFIX dcterms: <http://purl.org/dc/terms/>
-
-SELECT DISTINCT ?subject
-WHERE {{
-    ?subject a dcat:Dataset ;
-        dcterms:isPartOf {URIRef(catalog_uri).n3()} ;
-        dcterms:identifier ?identifier .
-    FILTER(isLiteral(?identifier))
-    {pattern}
-    FILTER(str(?identifier) != str(?subject))
-}}"""
-        )
-
-    def replace_generated_identifiers(
-        self, catalog_uri: URIRef, prefix: Optional[str] = None, dry_run: bool = False
-    ) -> List[str]:
-        """Set the identifier of the Datasets in a catalog that have a generated identifier to their URI.
-
-        Returns the URIs of the Datasets that were (or, with dry_run, would be) updated. A Dataset that cannot be
-        updated is skipped and reported at the end with an FDPPushError, after all others were tried.
-        """
-        self.failures = []
-        replaced = []
-        for record_uri in self.find_generated_identifiers(catalog_uri, prefix):
-            if dry_run:
-                replaced.append(record_uri)
-                continue
-            try:
-                if self.set_identifier_to_record_url(record_uri):
-                    replaced.append(record_uri)
-            except Exception as e:
-                logger.warning("Could not set the identifier of %s to its URL: %s", record_uri, e)
-                self._fail(f"dataset {record_uri}: {e}")
-        if self.failures:
-            raise FDPPushError(
-                f"{len(self.failures)} dataset(s) could not be updated in the FDP: {'; '.join(self.failures)}"
-            )
-        return replaced
 
     def push_distribution(self, distribution: Dict, dataset_uri: URIRef) -> Optional[URIRef]:
         """Push a Distribution into its Dataset in the FDP, and return its URI in the FDP (None when it failed)."""

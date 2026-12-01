@@ -342,69 +342,6 @@ def output_fdp(
         raise click.ClickException(str(e)) from e
 
 
-@click.command(name="fdp-replace-identifiers")
-@click.option("-f", "--fdp", envvar=FDP_SERVER_ENV, type=str, required=True, help="URL of the FDP")
-@click.option("-u", "--username", envvar=FDP_USER_ENV, type=str, required=True, help="Username of the FDP")
-@click.option("-p", "--password", envvar=FDP_PASS_ENV, type=str, required=True, help="Password of the FDP")
-@click.option(
-    "-c", "--catalog", type=URIRef, required=True, help="URI of the catalog in the FDP whose datasets are updated"
-)
-@click.option(
-    "-s",
-    "--sparql",
-    envvar=SPARQL_ENV,
-    type=URIRef,
-    required=True,
-    help="URL of the SPARQL endpoint of the FDP, used for finding the datasets to update",
-)
-@click.option(
-    "--prefix",
-    default=None,
-    type=str,
-    help=(
-        "Prefix of the generated identifiers, which are the prefix followed by a UUID. Default is the identifier of "
-        "the [dataset] configuration. Without a prefix, identifiers that are only a UUID are replaced."
-    ),
-)
-@click.option(
-    "--dry-run", is_flag=True, default=False, help="List the datasets that would be updated, and update none."
-)
-@click.pass_context
-def replace_identifiers_fdp(
-    ctx: click.Context,
-    fdp: str,
-    username: str,
-    password: str,
-    catalog: URIRef,
-    sparql: str,
-    prefix: Optional[str],
-    dry_run: bool,
-):
-    """Set generated dataset identifiers in an FDP to the URL of the dataset.
-
-    A dataset that is created without an identifier gets a generated one: a prefix and a UUID. The FDP gives the
-    dataset its own URI with another UUID only when it creates it, so this replaces the generated identifier of the
-    datasets in a catalog with that URI. Identifiers that were given are left as they are.
-    """
-    config = ctx.obj["config"]
-    if prefix is None:
-        prefix = (config.get("dataset") or {}).get("identifier")
-
-    fdp_output = FDPOutput(config, fdp, username, password, catalog_uri=catalog, sparql=sparql)
-    try:
-        replaced = fdp_output.replace_generated_identifiers(catalog, prefix, dry_run=dry_run)
-    except FDPError as e:
-        raise click.ClickException(str(e)) from e
-
-    verb = "Would update" if dry_run else "Updated"
-    for record_uri in replaced:
-        click.echo(f"{verb} {record_uri}")
-    click.echo(f"{verb} the identifier of {len(replaced)} dataset(s) to its URL")
-
-
-cli_click.add_command(replace_identifiers_fdp)
-
-
 @click.group(name="xnat-project")
 @click.argument("project_id", default=None, type=str)
 @click.option(
