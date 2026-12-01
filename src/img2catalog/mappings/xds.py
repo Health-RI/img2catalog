@@ -100,8 +100,9 @@ def format_title(data) -> str:
 def format_identifier(prefix: Optional[str] = None, identifier: Optional[str] = None) -> str:
     """Build a dataset identifier from a prefix and, optionally, a given identifier.
 
-    The result is `<prefix>/<identifier>`. When no identifier is given, a UUID takes its place as a fallback, so that
-    every dataset has an identifier of its own. Without a prefix, the identifier (or UUID) is used as is.
+    The result is `<prefix>/<identifier>`. When no identifier is given (the CSV file has no column for it), a UUID takes
+    its place, so that every dataset has an identifier of its own. Without a prefix, the identifier (or UUID) is used
+    as is.
 
     A generated UUID is new on every call: the same row gets another identifier when processed again. To make the FDP
     output find a dataset again, map a column of the CSV file to `identifier` (see `[xds.column_mapping]`).
@@ -170,6 +171,10 @@ def _map_row(row: Series, config: Dict) -> HRIDataset:
         xds_config.get("list_separator", DEFAULT_LIST_SEPARATOR),
     )
     identifier = mapped_properties.pop("identifier", None)
+    identifier_column = next((c for c, p in xds_config.get("column_mapping", {}).items() if p == "identifier"), None)
+    if identifier is None and identifier_column in row.index:
+        # With an identifier column, every row has one: no mix of given and generated identifiers
+        raise ValueError(f"Column '{identifier_column}' is mapped to 'identifier', but its cell is empty")
     dataset_identifier = format_identifier(dataset_config.get("identifier"), identifier)
     temporal_coverage = format_temporal_coverage_iso(row["temporalCoverage"])
 

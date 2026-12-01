@@ -209,7 +209,8 @@ keywords and landing page, and a stable identifier:
   dataset, unless you map another column to the property. The filter on `minimum_unique_individuals` then uses the mapped
   column.
 - With `identifier` mapped, the identifier of a dataset is the `identifier` of the `[dataset]` configuration (the prefix,
-  optional), followed by the value of the cell. A row with an empty cell gets a UUID instead. A stable identifier lets
+  optional), followed by the value of the cell. When the column is in the file, every row needs a value: an empty cell
+  stops the run with the line number, so given and generated identifiers never mix. A stable identifier lets
   a rerun with the SPARQL endpoint update the dataset in the FDP, instead of adding it again. Rows with the same
   identifier are refused with an error, as one would overwrite the other.
 

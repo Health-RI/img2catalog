@@ -11,7 +11,7 @@
 [xds.column_mapping]
 "description" = "description"
 "keywords" = "keyword"
-# "datasetId" = "identifier"  # a stable identifier per row, so that a rerun updates the dataset in the FDP
+# "datasetId" = "identifier"  # a stable identifier per row (every row needs one), so that a rerun updates the dataset
 
 [dataset]
 identifier = "https://www.example.com/img-123"

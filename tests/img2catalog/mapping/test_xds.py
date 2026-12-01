@@ -241,12 +241,21 @@ def test_map_uses_mapped_identifier_after_the_prefix(default_csv_data, default_c
     assert first.identifier.value == second.identifier.value == "https://www.example.com/img-123/ds-1"
 
 
-def test_map_empty_mapped_identifier_falls_back_to_a_uuid(default_csv_data, default_config):
+def test_map_refuses_empty_cell_in_mapped_identifier_column(default_csv_data, default_config):
+    """With an identifier column every row needs an identifier, so given and generated ones never mix."""
     row = default_csv_data.copy()
     row["Dataset ID"] = ""
     default_config["xds"] = {"column_mapping": {"Dataset ID": "identifier"}}
 
-    result = map_xds_to_healthri_dcat_dataset(row, default_config)
+    with pytest.raises(ValueError, match="Column 'Dataset ID' is mapped to 'identifier', but its cell is empty"):
+        map_xds_to_healthri_dcat_dataset(row, default_config)
+
+
+def test_map_generates_identifier_when_mapped_identifier_column_is_not_in_the_file(default_csv_data, default_config):
+    """A mapped column that is not in the file is skipped (with a warning), so the identifier is generated."""
+    default_config["xds"] = {"column_mapping": {"Dataset ID": "identifier"}}
+
+    result = map_xds_to_healthri_dcat_dataset(default_csv_data, default_config)
 
     prefix, _, suffix = result.identifier.value.rpartition("/")
     assert prefix == "https://www.example.com/img-123"
