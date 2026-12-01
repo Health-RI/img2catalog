@@ -30,7 +30,7 @@ services:
             - FDP_HOST=fdp-v203.test
 
     mongo-v203:
-        image: mongo:7.0
+        image: mongo:8.0
         volumes:
             - mongo-data-v203:/data/db
 
@@ -87,7 +87,7 @@ services:
             - FDP_HOST=fdp-v210.test
 
     mongo-v210:
-        image: mongo:7.0
+        image: mongo:8.0
         volumes:
             - mongo-data-v210:/data/db
 
