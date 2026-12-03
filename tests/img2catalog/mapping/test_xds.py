@@ -136,15 +136,15 @@ def test_map_xds_without_configured_prefix_uses_a_uuid(default_csv_data, default
     assert str(uuid.UUID(result.identifier.value)) == result.identifier.value
 
 
-def test_format_temporal_coverage_iso_returns_xsd_dates():
+def test_format_temporal_coverage_iso_returns_xsd_datetimes():
     # Act
     result = format_temporal_coverage_iso("01-01-2022 to 31-12-2023")
 
     # Assert
-    assert result.start_date.value == "2022-01-01"
-    assert result.end_date.value == "2023-12-31"
-    assert str(result.start_date.datatype) == str(XSD.date)
-    assert str(result.end_date.datatype) == str(XSD.date)
+    assert result.start_date.value == "2022-01-01T00:00:00Z"
+    assert result.end_date.value == "2023-12-31T23:59:59Z"
+    assert str(result.start_date.datatype) == str(XSD.dateTime)
+    assert str(result.end_date.datatype) == str(XSD.dateTime)
 
 
 def test_format_temporal_coverage_iso_raises_on_malformed_value():
@@ -160,7 +160,8 @@ def test_format_temporal_coverage_iso_raises_when_end_is_before_start():
 def test_format_temporal_coverage_iso_accepts_a_single_day():
     result = format_temporal_coverage_iso("01-01-2024 to 01-01-2024")
 
-    assert result.start_date.value == result.end_date.value == "2024-01-01"
+    assert result.start_date.value == "2024-01-01T00:00:00Z"
+    assert result.end_date.value == "2024-01-01T23:59:59Z"
 
 
 def test_map_raises_on_reversed_temporal_coverage(default_csv_data, default_config):
@@ -177,5 +178,5 @@ def test_map_sets_temporal_coverage(default_csv_data, default_config):
 
     # Assert
     assert len(result.temporal_coverage) == 1
-    assert result.temporal_coverage[0].start_date.value == "2026-01-01"
-    assert result.temporal_coverage[0].end_date.value == "2026-12-31"
+    assert result.temporal_coverage[0].start_date.value == "2026-01-01T00:00:00Z"
+    assert result.temporal_coverage[0].end_date.value == "2026-12-31T23:59:59Z"

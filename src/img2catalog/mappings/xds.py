@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import datetime, time, timezone
 from typing import Dict, Optional
 
 from pandas import Series
@@ -9,6 +9,9 @@ from sempyro import LiteralField
 from sempyro.dcat import AccessRights
 from sempyro.hri_dcat import DatasetTheme, HRIAgent, HRIDataset, HRIVCard
 from sempyro.time import PeriodOfTime
+
+# The Health-RI shape requires a timezone designator on dateTime values.
+DATETIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 
 def format_temporal_coverage(temporal_coverage: str) -> PeriodOfTime:
@@ -26,7 +29,9 @@ def format_temporal_coverage(temporal_coverage: str) -> PeriodOfTime:
 
 
 def format_temporal_coverage_iso(temporal_coverage: str) -> PeriodOfTime:
-    """Format 'DD-MM-YYYY to DD-MM-YYYY' into a PeriodOfTime with ISO 8601 (xsd:date) dates.
+    """Format 'DD-MM-YYYY to DD-MM-YYYY' into a PeriodOfTime with ISO 8601 (xsd:dateTime) values.
+
+    The start is at 00:00:00 and the end at 23:59:59, so the coverage includes the full end day.
 
     This is the value that is set on the dataset, as opposed to :func:`format_temporal_coverage`
     which keeps the day-first notation that is used in the dataset title.
@@ -38,9 +43,12 @@ def format_temporal_coverage_iso(temporal_coverage: str) -> PeriodOfTime:
     if end_date < start_date:
         raise ValueError(f"The end date of temporal coverage '{temporal_coverage}' is before its start date")
 
+    start_datetime = datetime.combine(start_date, time.min, tzinfo=timezone.utc)
+    end_datetime = datetime.combine(end_date, time(23, 59, 59), tzinfo=timezone.utc)
+
     return PeriodOfTime(
-        start_date=LiteralField(value=start_date.isoformat(), datatype="xsd:date"),
-        end_date=LiteralField(value=end_date.isoformat(), datatype="xsd:date"),
+        start_date=LiteralField(value=start_datetime.strftime(DATETIME_FORMAT), datatype="xsd:dateTime"),
+        end_date=LiteralField(value=end_datetime.strftime(DATETIME_FORMAT), datatype="xsd:dateTime"),
     )
 
 
