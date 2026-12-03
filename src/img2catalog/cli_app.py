@@ -289,6 +289,16 @@ def output_rdf(ctx: click.Context, output: click.Path, format: str):
     default=None,
     help="Password of the SPARQL endpoint",
 )
+@click.option(
+    "--identifier-from-fdp",
+    is_flag=True,
+    default=False,
+    help=(
+        "Set the identifier of every dataset that is created in the FDP to the URI the FDP gives it. The URI is only "
+        "known after the FDP has created the dataset, so it is updated right after. Datasets that already are in the "
+        "FDP and are updated are left as they are."
+    ),
+)
 @mapping_xnat_healthriv2.command(name="fdp")
 @click.pass_context
 def output_fdp(
@@ -301,10 +311,17 @@ def output_fdp(
     sparql: str,
     sparql_username: str,
     sparql_password: str,
+    identifier_from_fdp: bool,
 ):
     """Push metadata to a FAIR Data Point (FDP): the Catalog, Datasets and Distributions."""
     config = ctx.obj["config"]
     mapped_objects = ctx.obj["mapped_objects"]
+
+    if identifier_from_fdp and "identifier" in (config.get("xds", {}).get("column_mapping") or {}).values():
+        logger.warning(
+            "--identifier-from-fdp replaces the identifiers from the column mapped to 'identifier' of the datasets "
+            "that are created, so a rerun does not find them by those identifiers"
+        )
 
     try:
         fdp_output = FDPOutput(
@@ -317,6 +334,7 @@ def output_fdp(
             update_catalog=update_catalog,
             sparql_username=sparql_username,
             sparql_password=sparql_password,
+            identifier_from_fdp=identifier_from_fdp,
         )
         fdp_output.push_to_fdp(mapped_objects)
     except FDPError as e:

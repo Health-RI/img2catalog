@@ -149,6 +149,19 @@ applies to pushes from XNAT and XDS. The exceptions are the errors above where n
 nothing is pushed, and the error is reported with exit code 1 as well. Check the exit code in scripts and schedulers to
 notice that the FDP is not up to date.
 
+#### Setting the identifier to the URL of the dataset in the FDP
+
+The FDP gives a dataset its own URI, with a UUID, when it creates it. A dataset that is pushed without an identifier gets
+a generated one (a prefix and another UUID), so the identifier that is the URL of the dataset in the FDP can only be set
+after the FDP has created it. Use `--identifier-from-fdp` with the output `fdp` for that: it sets the identifier of every
+dataset that is created in that run to its URL, right after it is created:
+```sh
+img2catalog -c examples/xds/example_config.toml xds --input examples/xds/input_example.csv map-xds fdp --fdp "https://fdp.example.com" -u "user" -p "password" -c "https://fdp.example.com/catalog/my-catalog" -s "https://sparql.example.com/repositories/fdp" --identifier-from-fdp
+```
+- Datasets that are already in the FDP and are updated by the run are left as they are.
+- With a column that is mapped to `identifier`, the identifiers you gave are replaced as well, for the datasets that are
+  created; a warning says so. A rerun then does not find those datasets by their given identifier.
+
 ### Configuration XNAT
 
 A number of configuration options are available through the command line interface (CLI). To get an overview of these
