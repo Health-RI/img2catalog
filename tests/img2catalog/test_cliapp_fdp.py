@@ -732,7 +732,7 @@ def test_identifier_from_fdp_sets_identifier_of_created_datasets_to_their_url(fd
     run(isolated_cli_runner, args + FDP_ARGS + ["-c", str(catalog), "--identifier-from-fdp"])
 
     datasets = list(fdp.of_type("dataset"))
-    assert len(datasets) == 4
+    assert len(datasets) == 5
     for dataset in datasets:
         assert _identifier(fdp, dataset) == str(dataset)
         assert_contact_point(fdp, dataset)
@@ -820,4 +820,4 @@ def test_identifier_from_fdp_reports_a_dataset_whose_identifier_could_not_be_set
 
     assert result.exit_code == 1
     assert "setting its identifier to its URL failed" in result.output
-    assert len(fdp.of_type("dataset")) == 4, "the datasets are created, and reported"
+    assert len(fdp.of_type("dataset")) == 5, "the datasets are created, and reported"
