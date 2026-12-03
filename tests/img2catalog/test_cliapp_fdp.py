@@ -174,7 +174,7 @@ def test_xds_pushes_example_datasets_with_contact_points(fdp, isolated_cli_runne
 
     # Assert: one Dataset per row of the example CSV
     datasets = list(fdp.of_type("dataset"))
-    assert len(datasets) == 4
+    assert len(datasets) == 5
     assert list(fdp.of_type("catalog")) == [catalog]
     titles = {str(fdp.records[d].value(d, DCTERMS.title)) for d in datasets}
     assert titles == {
@@ -182,6 +182,7 @@ def test_xds_pushes_example_datasets_with_contact_points(fdp, isolated_cli_runne
         "Hospital A - MR - 2024",
         "Hospital B - CT - 2024",
         "Hospital B - CT - 2023",
+        "Máxima - CT - 2023",
     }
     for dataset in datasets:
         assert_contact_point(fdp, dataset)
@@ -197,7 +198,7 @@ def test_xds_rerun_adds_the_datasets_again(fdp, isolated_cli_runner):
     run(isolated_cli_runner, args + FDP_ARGS + ["-c", str(catalog)])
     run(isolated_cli_runner, args + FDP_ARGS + ["-c", str(catalog)])
 
-    assert len(list(fdp.of_type("dataset"))) == 8
+    assert len(list(fdp.of_type("dataset"))) == 10
     assert_fdp_consistent(fdp)
 
 
