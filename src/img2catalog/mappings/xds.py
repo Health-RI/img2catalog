@@ -109,7 +109,7 @@ def map_xds_to_healthri_dcat_dataset(row: Series, config: Dict) -> HRIDataset:
 
     # Initialize Health-RI Models
     publisher = HRIAgent(
-        name=[LiteralField(value=row["instituteName"])],
+        name=[LiteralField(value=name) for name in publisher_config["name"]],
         identifier=publisher_identifiers,
         mbox=publisher_config["mbox"],
         homepage=publisher_config["homepage"],
