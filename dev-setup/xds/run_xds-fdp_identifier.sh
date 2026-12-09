@@ -28,6 +28,11 @@ absolute() {
 CONFIG="$(absolute "${XDS_CONFIG:-$REPO/examples/xds/example_config.toml}")"
 INPUT="$(absolute "${XDS_INPUT:-$REPO/examples/xds/input_example.csv}")"
 REPORT="$(absolute "${XDS_REPORT:-$REPO/dev-setup/.state/report-$VERSION-$(date +%Y%m%d-%H%M%S)-$$.csv}")"
+# img2catalog refuses an existing report as well, but only after the catalogs are seeded
+if [ -e "$REPORT" ]; then
+    echo "The report file $REPORT already exists; set XDS_REPORT to another path, or remove it" >&2
+    exit 1
+fi
 
 cd "$REPO"
 uv run python dev-setup/fdp/seed/seed_catalogs.py "$VERSION"

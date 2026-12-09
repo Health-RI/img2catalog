@@ -1082,6 +1082,7 @@ def test_report_that_cannot_be_written_does_not_hide_the_error_of_the_push(fdp, 
     assert "No catalog URI set to push to" in result.output
     assert "Could not write the report file" in caplog.text
     assert "No space left on device" in caplog.text
+    assert not report.exists(), "the partly written report is removed"
 
 
 def test_report_that_cannot_be_written_after_a_push_is_an_error(fdp, isolated_cli_runner, tmp_path):
@@ -1095,8 +1096,35 @@ def test_report_that_cannot_be_written_after_a_push_is_an_error(fdp, isolated_cl
 
     assert result.exit_code == 1
     assert "Could not write the report file" in result.output
+    assert "the partly written file is removed" in result.output
     assert "No space left on device" in result.output
     assert len(fdp.of_type("dataset")) == 5
+    assert not report.exists()
+
+
+def test_report_names_a_catalog_that_could_not_be_published(fdp, default_ega_dataset, isolated_cli_runner, tmp_path):
+    """The datasets are pushed into the new catalog, which stays a draft, so the FDP does not show them."""
+    publish = fdp.publish_record
+
+    def refuse_catalogs(record_url):
+        if fdp.record_types[URIRef(record_url)] == "catalog":
+            raise requests.ConnectionError("FDP not reachable")
+        return publish(record_url)
+
+    report = tmp_path / "report.csv"
+    with patch.object(fdp, "publish_record", side_effect=refuse_catalogs):
+        result = invoke(isolated_cli_runner, ega_args() + FDP_ARGS + ["--report", str(report)], [default_ega_dataset])
+
+    assert result.exit_code == 1
+    assert "was created, but publishing it failed" in result.output
+    (catalog,) = fdp.of_type("catalog")
+    assert fdp.states[catalog] == "DRAFT"
+    (dataset,) = fdp.of_type("dataset")
+    assert fdp.states[dataset] == "PUBLISHED"
+    (row,) = _read_report(report)
+    assert row["status"] == "created"
+    assert row["fdp_uri"] == str(dataset)
+    assert row["error"] == f"catalog {catalog}: not published: FDP not reachable"
 
 
 def test_ega_report_lists_its_datasets(fdp, default_ega_dataset, isolated_cli_runner, tmp_path):

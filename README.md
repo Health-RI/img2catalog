@@ -175,15 +175,18 @@ img2catalog -c examples/xds/example_config.toml xds --input examples/xds/input_e
 |---------------------|---------------------------------------------------------------------------------------------------------|
 | `title`             | Title of the dataset (the English one, if it has titles in more languages).                            |
 | `source_identifier` | The identifier (`dct:identifier`) the dataset was pushed with: given in the source, or generated.      |
-| `identifier`        | The identifier the dataset has in the FDP after the push. With `--identifier-from-fdp`, its URL in the FDP for datasets that were created; otherwise the same as `source_identifier`. Empty when the dataset was not pushed. |
+| `identifier`        | The identifier the dataset has in the FDP after the push. With `--identifier-from-fdp`, its URL in the FDP for datasets that were created; otherwise the same as `source_identifier`. Datasets that were updated keep `source_identifier`, also with `--identifier-from-fdp`, as they are found and updated by it. Empty when the dataset was not pushed. |
 | `status`            | `created`, `updated`, `failed` (not pushed), or `identifier-not-set`: created, but its identifier could not be set to its URL (it kept `source_identifier`). |
 | `fdp_uri`           | URL of the dataset in the FDP. Empty when the dataset was not pushed.                                   |
-| `error`             | What went wrong for the dataset; empty when nothing did. A dataset can be `created` or `updated` and still have an error, e.g. when it could not be published (it is a draft in the FDP, which a rerun publishes) or one of its distributions could not be pushed. |
+| `error`             | What went wrong for the dataset; empty when nothing did. A dataset can be `created` or `updated` and still have an error, e.g. when it could not be published (it is a draft in the FDP, which a rerun publishes), one of its distributions could not be pushed, the push was stopped after the FDP had it, or its catalog could not be updated or published (a catalog that is not published is not shown, nor are its datasets). |
 
-- The file is UTF-8 with a BOM, so Excel shows accented characters correctly. A title that starts with `=`, `+`, `-`
-  or `@` gets a `'` in front, so Excel does not read it as a formula; identifiers and URLs are written as they are.
+- The file is UTF-8 with a BOM, so Excel shows accented characters correctly. A `title` or `error` that starts with
+  `=`, `+`, `-`, `@`, a tab or a carriage return gets a `'` in front, so Excel does not read it as a formula.
+  Identifiers and URLs are written exactly as they are, so they can be written back to the source: check the
+  identifiers in the source when you do not trust it.
 - If the file already exists, `img2catalog` stops with an error before anything is pushed, and the file is left as it
-  is. A report that still has to be written back is never overwritten.
+  is. A report that still has to be written back is never overwritten. When the report cannot be written after the
+  push, the partly written file is removed and `img2catalog` exits with an error.
 - Every dataset gets a row, also when the push fails: the report is written, after which `img2catalog` exits with an
   error (see above). Datasets that were not pushed, e.g. because no catalog is known to push into or the run was
   stopped, are listed as `failed`, with the reason in `error`.

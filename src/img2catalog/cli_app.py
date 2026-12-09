@@ -370,7 +370,8 @@ def _push_with_report(fdp_output: FDPOutput, mapped_objects: Dict, report: Path)
         report_file = open_new_report(report)
     except FileExistsError as e:
         raise click.ClickException(
-            f"The report file {report} already exists; give another path or remove it first"
+            f"The report file {report} already exists (e.g. from an earlier run, possibly one that was stopped); give "
+            "another path, or remove it first if it is no longer needed"
         ) from e
     except OSError as e:
         raise click.ClickException(f"Cannot write the report file {report}: {e}") from e
@@ -381,17 +382,29 @@ def _push_with_report(fdp_output: FDPOutput, mapped_objects: Dict, report: Path)
         try:
             _write_report(fdp_output, report_file, report)
         except Exception as report_error:  # logged, so the error of the push is raised
-            logger.error("Could not write the report file %s: %s", report, report_error)
+            logger.error("%s", report_error)
         raise
     try:
         _write_report(fdp_output, report_file, report)
     except OSError as e:
-        raise click.ClickException(f"Could not write the report file {report}: {e}") from e
+        raise click.ClickException(str(e)) from e
 
 
 def _write_report(fdp_output: FDPOutput, report_file, report: Path) -> None:
-    with report_file:
-        write_report(fdp_output.report, report_file)
+    """Write the report to the file that was created for it, and remove the file when that fails.
+
+    A partly written report would otherwise look complete, and keep the next run with the same path from starting.
+    """
+    try:
+        with report_file:
+            write_report(fdp_output.report, report_file)
+    except Exception as e:
+        try:
+            report.unlink()
+            removed = " (the partly written file is removed)"
+        except OSError:
+            removed = ""
+        raise OSError(f"Could not write the report file {report}{removed}: {e}") from e
     logger.info("Wrote the report of %d dataset(s) to %s", len(fdp_output.report), report)
 
 
