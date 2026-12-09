@@ -387,8 +387,8 @@ def _push_with_report(fdp_output: FDPOutput, mapped_objects: Dict, report: Path)
     except BaseException:
         try:
             _write_report(fdp_output, report_file, report)
-        except Exception as report_error:  # logged, so the error of the push is raised
-            logger.error("%s", report_error)
+        except Exception:  # logged, so the error of the push is raised
+            logger.exception("The report could not be written")
         raise
     try:
         _write_report(fdp_output, report_file, report)
@@ -396,10 +396,11 @@ def _push_with_report(fdp_output: FDPOutput, mapped_objects: Dict, report: Path)
         raise click.ClickException(str(e)) from e
 
 
-class TerminatedError(BaseException):
+class TerminatedError(KeyboardInterrupt):
     """The process got SIGTERM (e.g. from a scheduler or container stop) while pushing.
 
-    Like KeyboardInterrupt not an Exception, so the push stops instead of going on with the next record.
+    A KeyboardInterrupt, not an Exception, so the push stops instead of going on with the next record, and handles it
+    like Ctrl-C.
     """
 
 
