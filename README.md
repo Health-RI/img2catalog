@@ -184,6 +184,9 @@ img2catalog -c examples/xds/example_config.toml xds --input examples/xds/input_e
   `=`, `+`, `-`, `@`, a tab or a carriage return gets a `'` in front, so Excel does not read it as a formula.
   Identifiers and URLs are written exactly as they are, so they can be written back to the source: check the
   identifiers in the source when you do not trust it.
+- `PATH` is required and must be the path of a new file in an existing folder: `--report` without a path, or followed
+  by another option (e.g. `--report --identifier-from-fdp`), a folder or a folder that does not exist, stops the run
+  with an error before the FDP is contacted.
 - If the file already exists, `img2catalog` stops with an error before anything is pushed, and the file is left as it
   is. A report that still has to be written back is never overwritten. When the report cannot be written after the
   push, the partly written file is removed and `img2catalog` exits with an error.

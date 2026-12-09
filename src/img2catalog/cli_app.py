@@ -306,11 +306,13 @@ def output_rdf(ctx: click.Context, output: click.Path, format: str):
     "--report",
     type=click.Path(dir_okay=False, path_type=Path),
     default=None,
+    callback=lambda _ctx, _param, value: check_report_path(value),
+    metavar="PATH",
     help=(
         "Write a CSV file to this path with one row per dataset: its title, source_identifier (the identifier it was "
         "pushed with), identifier (the identifier it has in the FDP), status (created, updated, failed or "
-        "identifier-not-set), fdp_uri and error. The file must not exist yet. It is also written when datasets fail "
-        "to push."
+        "identifier-not-set), fdp_uri and error. The path is required, its folder must exist and the file must not "
+        "exist yet. It is also written when datasets fail to push."
     ),
 )
 @mapping_xnat_healthriv2.command(name="fdp")
@@ -358,8 +360,32 @@ def output_fdp(
     except FDPError as e:
         # Exit with an error, so that scripts and schedulers notice that the FDP is not up to date
         raise click.ClickException(str(e)) from e
-    except TerminatedError as e:
-        raise click.ClickException(f"{e}: the push was stopped, and the report lists how far it got") from e
+
+
+def check_report_path(report: Optional[Path]) -> Optional[Path]:
+    """Check the path given with --report before anything is pushed (or the FDP is logged in to).
+
+    The path is required: click takes the word after --report as its value even when it is another option, so e.g.
+    `--report --identifier-from-fdp` would otherwise write the report to a file named "--identifier-from-fdp" and
+    leave the identifiers as they are.
+    """
+    if report is None:
+        return None
+    text = str(report)
+    if not text.strip() or text.startswith("-"):
+        raise click.BadParameter(
+            f"needs the path of the report file, not {text!r} (e.g. --report report.csv)", param_hint="'--report'"
+        )
+    if report.exists():
+        raise click.BadParameter(
+            f"the report file {report} already exists (e.g. from an earlier run, possibly one that was stopped); give "
+            "another path, or remove it first if it is no longer needed",
+            param_hint="'--report'",
+        )
+    folder = report.parent
+    if not folder.is_dir():
+        raise click.BadParameter(f"the folder {folder} of the report file does not exist", param_hint="'--report'")
+    return report
 
 
 def _push_with_report(fdp_output: FDPOutput, mapped_objects: Dict, report: Path) -> None:
@@ -381,14 +407,19 @@ def _push_with_report(fdp_output: FDPOutput, mapped_objects: Dict, report: Path)
     except OSError as e:
         raise click.ClickException(f"Cannot write the report file {report}: {e}") from e
 
+    sigterm = _SigtermState()
     try:
-        with _stop_on_sigterm():
+        with _stop_on_sigterm(sigterm):
             fdp_output.push_to_fdp(mapped_objects)
-    except BaseException:
+    except BaseException as e:
         try:
             _write_report(fdp_output, report_file, report)
         except Exception:  # logged, so the error of the push is raised
             logger.exception("The report could not be written")
+        if sigterm.received:
+            raise click.ClickException(
+                "Stopped by SIGTERM: the push was stopped, and the report lists how far it got"
+            ) from e
         raise
     try:
         _write_report(fdp_output, report_file, report)
@@ -396,19 +427,18 @@ def _push_with_report(fdp_output: FDPOutput, mapped_objects: Dict, report: Path)
         raise click.ClickException(str(e)) from e
 
 
-class TerminatedError(KeyboardInterrupt):
-    """The process got SIGTERM (e.g. from a scheduler or container stop) while pushing.
+class _SigtermState:
+    """Whether the process got SIGTERM (e.g. from a scheduler or container stop) while pushing."""
 
-    A KeyboardInterrupt, not an Exception, so the push stops instead of going on with the next record, and handles it
-    like Ctrl-C.
-    """
+    received = False
 
 
 @contextmanager
-def _stop_on_sigterm():
-    """Turn SIGTERM into an error while pushing, so the report is still written when the process is stopped.
+def _stop_on_sigterm(state: _SigtermState):
+    """Stop the push on SIGTERM like on Ctrl-C (KeyboardInterrupt), so the report is still written.
 
-    By default SIGTERM ends the process at once, which would leave an empty report file. SIGKILL cannot be handled.
+    By default SIGTERM ends the process at once, which would leave an empty report file. A KeyboardInterrupt is not an
+    Exception, so the push stops instead of going on with the next record. SIGKILL cannot be handled.
     """
     if threading.current_thread() is not threading.main_thread():
         # Signal handlers can only be set from the main thread
@@ -416,7 +446,8 @@ def _stop_on_sigterm():
         return
 
     def terminate(signum, frame):
-        raise TerminatedError("Stopped by SIGTERM")
+        state.received = True
+        raise KeyboardInterrupt("Stopped by SIGTERM")
 
     previous = signal.signal(signal.SIGTERM, terminate)
     try:
