@@ -94,32 +94,20 @@ def test_second_env_var(connect, isolated_cli_runner, monkeypatch):
     assert result.exit_code == 0
 
 
-# @pytest.mark.xfail(reason="Clearing password not implemented yet")
 @patch("xnat.connect")
-def test_user_pass_prio_env(connect, isolated_cli_runner, monkeypatch):
-    """Test credentials CLI priority
-
-    Test that `img2catalog dcat` uses the credentials set through the CLI, and not through `XNAT_USER_ENV` and
-    `XNAT_PASS_ENV`. When only one of the two is set through the CLI, both environment variables should still be
-    ignored.
-    """
-    # Mock context manager of xnatpy and the XNAT to RDF function
+def test_cli_username_uses_password_envvar(connect, isolated_cli_runner, monkeypatch):
+    """A username given on the command line is used with the password from `XNAT_PASS_ENV`, without a prompt."""
     mock_xnat_session = MagicMock()
     mock_xnat_session.url_for.return_value = "http://test.example.com"
-
     connect.return_value.__enter__.return_value = mock_xnat_session
+    monkeypatch.setenv(XNAT_USER_ENV, "env_user")
+    monkeypatch.setenv(XNAT_PASS_ENV, "env_password")
 
-    monkeypatch.setenv(XNAT_USER_ENV, "fail_user")
-    monkeypatch.setenv(XNAT_PASS_ENV, "fail_password")
-    # Run isolated (to keep log files safe)
     result = isolated_cli_runner.invoke(
-        cli_click, ["xnat", "-u", "pass_user", "-s", "http://test.example.com", "map-xnat-hriv2", "rdf"]
+        cli_click, ["xnat", "-u", "cli_user", "-s", "http://test.example.com", "map-xnat-hriv2", "rdf"]
     )
 
-    # FIXME Not sure if this is desired behavior. Ideally, if the username is set as an argument,
-    # it should prompt for the password or at least ignore the environment variable.
-    connect.assert_called_once_with(server="http://test.example.com", user="pass_user", password=None)
-
+    connect.assert_called_once_with(server="http://test.example.com", user="cli_user", password="env_password")
     assert result.exit_code == 0
 
 
@@ -262,8 +250,9 @@ def test_config_dir(fileopen, toml_patch_target, config_param):
 @patch("img2catalog.outputs.fdp.FDPOutput.__init__")
 @patch("fairclient.fdpclient.FDPClient.__init__")
 @patch("xnat.connect")
-def test_fdp_cli(connect, mock_fdp_client, mock_fdp_output, isolated_cli_runner):
+def test_fdp_cli(connect, mock_fdp_client, mock_fdp_output, isolated_cli_runner, monkeypatch):
     """Test CLI push to FDP, using CLI configuration"""
+    monkeypatch.setenv(FDP_PASS_ENV, "more_test")
     connect.__enter__.return_value = True
 
     mock_fdp_client.return_value = None
@@ -281,8 +270,6 @@ def test_fdp_cli(connect, mock_fdp_client, mock_fdp_output, isolated_cli_runner)
             "http://fdp.example.com",
             "-u",
             "test",
-            "-p",
-            "more_test",
             "-c",
             "http://catalog.example.com",
         ],
@@ -371,8 +358,9 @@ def test_fdp_cli_sparql_credentials_refused_over_http(connect, mock_fdp_client, 
 
 @patch("img2catalog.outputs.fdp.FDPOutput.__init__")
 @patch("fairclient.fdpclient.FDPClient.__init__")
-def test_xds_cli(mock_fdp_client, mock_fdp_output, isolated_cli_runner, xds_csv_example):
+def test_xds_cli(mock_fdp_client, mock_fdp_output, isolated_cli_runner, xds_csv_example, monkeypatch):
     """Test CLI push to FDP, using an XDS CSV export as input"""
+    monkeypatch.setenv(FDP_PASS_ENV, "more_test")
     mock_fdp_client.return_value = None
     mock_fdp_output.return_value = None
 
@@ -392,8 +380,6 @@ def test_xds_cli(mock_fdp_client, mock_fdp_output, isolated_cli_runner, xds_csv_
             "http://fdp.example.com",
             "-u",
             "test",
-            "-p",
-            "more_test",
             "-c",
             "http://catalog.example.com",
         ],
@@ -426,8 +412,9 @@ def _run_xds_to_fdp(runner, csv_path):
         cli_click,
         [
             *("--config", config_path, "xds", "--input", csv_path, "map-xds", "fdp"),
-            *("--fdp", "http://fdp.example.com", "-u", "test", "-p", "more_test", "-c", "http://catalog.example.com"),
+            *("--fdp", "http://fdp.example.com", "-u", "test", "-c", "http://catalog.example.com"),
         ],
+        env={FDP_PASS_ENV: "more_test"},
     )
 
 
@@ -605,3 +592,157 @@ def test_xds_cli_refuses_malformed_settings_without_traceback(isolated_cli_runne
     assert result.exit_code == 1
     assert message in result.output
     assert isinstance(result.exception, SystemExit)
+
+
+XNAT_ARGS = ["xnat", "-s", "http://example.com", "map-xnat-hriv2"]
+FDP_ARGS = ["fdp", "--fdp", "http://fdp.example.com", "-u", "userFDP", "-c", "http://catalog.example.com"]
+
+
+@pytest.fixture
+def in_terminal(monkeypatch):
+    """Run as in a terminal, where the user can be prompted (the CLI runner has no terminal)"""
+    monkeypatch.setattr("img2catalog.cli_app._is_terminal", lambda: True)
+
+
+@pytest.mark.parametrize(
+    ("args", "env_var"),
+    [
+        (["xnat", "-s", "http://example.com", "-u", "user", "-p", "secret", "map-xnat-hriv2", "rdf"], XNAT_PASS_ENV),
+        (["xnat", "-s", "http://example.com", "--password", "secret", "map-xnat-hriv2", "rdf"], XNAT_PASS_ENV),
+        (
+            ["xnat-project", "proj", "-s", "http://example.com", "--password=secret", "map-xnat-hriv2", "rdf"],
+            XNAT_PASS_ENV,
+        ),
+        ([*XNAT_ARGS, *FDP_ARGS, "-p", "secret"], FDP_PASS_ENV),
+        ([*XNAT_ARGS, *FDP_ARGS, "-psecret"], FDP_PASS_ENV),
+        ([*XNAT_ARGS, *FDP_ARGS, "--password", "secret"], FDP_PASS_ENV),
+        ([*XNAT_ARGS, *FDP_ARGS, "--sparql-username", "u", "--sparql-password", "secret"], SPARQL_PASS_ENV),
+        ([*XNAT_ARGS, *FDP_ARGS, "--sparql-password=secret"], SPARQL_PASS_ENV),
+    ],
+)
+@patch("img2catalog.cli_app.FDPOutput")
+@patch("xnat.connect")
+def test_removed_password_argument_is_rejected(connect, mock_fdp_output, args, env_var, isolated_cli_runner):
+    """A password argument stops the run with a clear message before anything is extracted or pushed."""
+    result = isolated_cli_runner.invoke(cli_click, args)
+
+    assert result.exit_code == 2
+    assert "no longer supported" in result.output
+    assert env_var in result.output
+    connect.assert_not_called()
+    mock_fdp_output.assert_not_called()
+
+
+@patch("img2catalog.cli_app.FDPOutput")
+@patch("xnat.connect")
+def test_password_value_after_double_dash_is_not_rejected(connect, mock_fdp_output, isolated_cli_runner):
+    """Arguments after `--` are not options, so they are not taken for a password argument."""
+    result = isolated_cli_runner.invoke(cli_click, ["xnat-project", "-s", "http://example.com", "--", "-p"])
+
+    assert "no longer supported" not in result.output
+
+
+@pytest.mark.usefixtures("in_terminal")
+@patch("fairclient.fdpclient.FDPClient.__init__", return_value=None)
+@patch("img2catalog.cli_app.FDPOutput.push_to_fdp")
+@patch("xnat.connect")
+def test_fdp_password_is_prompted_in_terminal(connect, mock_push, mock_fdp_client, isolated_cli_runner, monkeypatch):
+    """Without the environment variable, the FDP password is prompted for and not shown."""
+    monkeypatch.delenv(FDP_PASS_ENV, raising=False)
+
+    result = isolated_cli_runner.invoke(cli_click, [*XNAT_ARGS, *FDP_ARGS], input="typed_secret\n")
+
+    assert result.exit_code == 0, result.output
+    assert "FDP password" in result.output
+    assert "typed_secret" not in result.output
+    mock_fdp_client.assert_called_once_with("http://fdp.example.com", "userFDP", "typed_secret")
+    mock_push.assert_called_once()
+
+
+@pytest.mark.usefixtures("in_terminal")
+@patch("fairclient.fdpclient.FDPClient.__init__", return_value=None)
+@patch("img2catalog.cli_app.FDPOutput.push_to_fdp")
+@patch("xnat.connect")
+def test_fdp_password_envvar_is_not_prompted(connect, mock_push, mock_fdp_client, isolated_cli_runner, monkeypatch):
+    """With the environment variable set, there is no prompt, also in a terminal."""
+    monkeypatch.setenv(FDP_PASS_ENV, "env_secret")
+
+    result = isolated_cli_runner.invoke(cli_click, [*XNAT_ARGS, *FDP_ARGS])
+
+    assert result.exit_code == 0, result.output
+    assert "FDP password" not in result.output
+    mock_fdp_client.assert_called_once_with("http://fdp.example.com", "userFDP", "env_secret")
+
+
+@patch("img2catalog.cli_app.FDPOutput")
+@patch("xnat.connect")
+def test_fdp_password_missing_without_terminal(connect, mock_fdp_output, isolated_cli_runner, monkeypatch):
+    """Without a terminal and the environment variable, the run stops with a clear message instead of waiting."""
+    monkeypatch.delenv(FDP_PASS_ENV, raising=False)
+
+    result = isolated_cli_runner.invoke(cli_click, [*XNAT_ARGS, *FDP_ARGS])
+
+    assert result.exit_code == 1
+    assert f"No FDP password: set {FDP_PASS_ENV}" in result.output
+    mock_fdp_output.assert_not_called()
+
+
+@pytest.mark.usefixtures("in_terminal")
+@patch("img2catalog.cli_app.FDPOutput")
+@patch("xnat.connect")
+def test_sparql_password_is_prompted_in_terminal(connect, mock_fdp_output, isolated_cli_runner, monkeypatch):
+    """With a SPARQL username and no environment variable, the SPARQL password is prompted for."""
+    monkeypatch.setenv(FDP_PASS_ENV, "passwordFDP")
+    monkeypatch.delenv(SPARQL_PASS_ENV, raising=False)
+    sparql_args = ["-s", "https://sparql.example.com", "--sparql-username", "userSPARQL"]
+
+    result = isolated_cli_runner.invoke(cli_click, [*XNAT_ARGS, *FDP_ARGS, *sparql_args], input="typed_sparql\n")
+
+    assert result.exit_code == 0, result.output
+    assert "SPARQL password" in result.output
+    assert "typed_sparql" not in result.output
+    assert mock_fdp_output.call_args.kwargs["sparql_password"] == "typed_sparql"
+
+
+@pytest.mark.usefixtures("in_terminal")
+@patch("img2catalog.cli_app.FDPOutput")
+@patch("xnat.connect")
+def test_sparql_password_not_prompted_without_username(connect, mock_fdp_output, isolated_cli_runner, monkeypatch):
+    """Without a SPARQL username, the SPARQL endpoint is used without credentials and there is no prompt."""
+    monkeypatch.setenv(FDP_PASS_ENV, "passwordFDP")
+    monkeypatch.delenv(SPARQL_USER_ENV, raising=False)
+    monkeypatch.delenv(SPARQL_PASS_ENV, raising=False)
+
+    result = isolated_cli_runner.invoke(cli_click, [*XNAT_ARGS, *FDP_ARGS, "-s", "https://sparql.example.com"])
+
+    assert result.exit_code == 0, result.output
+    assert "SPARQL password" not in result.output
+    assert mock_fdp_output.call_args.kwargs["sparql_password"] is None
+
+
+@patch("img2catalog.cli_app.FDPOutput")
+@patch("xnat.connect")
+def test_sparql_password_missing_without_terminal(connect, mock_fdp_output, isolated_cli_runner, monkeypatch):
+    """Without a terminal, a SPARQL username without password stops the run instead of running unauthenticated."""
+    monkeypatch.setenv(FDP_PASS_ENV, "passwordFDP")
+    monkeypatch.delenv(SPARQL_PASS_ENV, raising=False)
+    sparql_args = ["-s", "https://sparql.example.com", "--sparql-username", "userSPARQL"]
+
+    result = isolated_cli_runner.invoke(cli_click, [*XNAT_ARGS, *FDP_ARGS, *sparql_args])
+
+    assert result.exit_code == 1
+    assert f"No SPARQL password for user 'userSPARQL': set {SPARQL_PASS_ENV}" in result.output
+    mock_fdp_output.assert_not_called()
+
+
+@patch("xnat.connect", side_effect=EOFError)
+def test_xnat_password_missing_without_terminal(connect, isolated_cli_runner, monkeypatch):
+    """xnatpy cannot prompt without a terminal; the run stops with a clear message instead of a traceback."""
+    monkeypatch.delenv(XNAT_PASS_ENV, raising=False)
+
+    result = isolated_cli_runner.invoke(
+        cli_click, ["xnat", "-s", "http://example.com", "-u", "user", "map-xnat-hriv2", "rdf"]
+    )
+
+    assert result.exit_code == 1
+    assert f"No XNAT password for user 'user': set {XNAT_PASS_ENV} or add a .netrc login" in result.output
