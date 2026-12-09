@@ -162,6 +162,30 @@ img2catalog -c examples/xds/example_config.toml xds --input examples/xds/input_e
 - With a column that is mapped to `identifier`, the identifiers you gave are replaced as well, for the datasets that are
   created; a warning says so. A rerun then does not find those datasets by their given identifier.
 
+#### Report of the identifiers
+
+Add `--report PATH` to the output `fdp` to write a CSV file to `PATH` with one row per dataset of the push. Use it to see
+where each dataset can be found in the FDP, and to write the identifiers back to the source, so that a later run updates
+the datasets instead of adding them again:
+```sh
+img2catalog -c examples/xds/example_config.toml xds --input examples/xds/input_example.csv map-xds fdp --fdp "https://fdp.example.com" -u "user" -p "password" -c "https://fdp.example.com/catalog/my-catalog" -s "https://sparql.example.com/repositories/fdp" --identifier-from-fdp --report report.csv
+```
+
+| Column              | Content                                                                                                 |
+|---------------------|---------------------------------------------------------------------------------------------------------|
+| `title`             | Title of the dataset.                                                                                   |
+| `source_identifier` | The identifier (`dct:identifier`) the dataset was pushed with: given in the source, or generated.      |
+| `identifier`        | The identifier the dataset has in the FDP after the push. With `--identifier-from-fdp`, its URL in the FDP for datasets that were created; otherwise the same as `source_identifier`. Empty when the push failed. |
+| `status`            | `created`, `updated`, `failed`, or `identifier-not-set`: created, but its identifier could not be set to its URL (it kept `source_identifier`). |
+| `fdp_uri`           | URL of the dataset in the FDP. Empty when the push failed.                                              |
+
+- The file is UTF-8 with a BOM, so Excel shows accented characters correctly.
+- If the file already exists, `img2catalog` stops with an error before anything is pushed, and the file is left as it
+  is. A report that still has to be written back is never overwritten.
+- The report is also written when datasets fail to push, after which `img2catalog` exits with an error (see above). When
+  no catalog is known to push into, every dataset is listed as `failed`.
+- Writing the identifiers back to the source is not done by `img2catalog`.
+
 ### Configuration XNAT
 
 A number of configuration options are available through the command line interface (CLI). To get an overview of these

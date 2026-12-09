@@ -1,6 +1,9 @@
+import csv
 import json
 import logging
-from typing import Dict, List, Optional, Set, Tuple, Union
+from dataclasses import astuple, dataclass, fields
+from pathlib import Path
+from typing import Dict, Iterable, List, Optional, Set, Tuple, Union
 from urllib.parse import urlsplit
 
 from fairclient.fdpclient import FDPClient
@@ -101,6 +104,51 @@ def get_identifier_value(identifier: Union[str, LiteralField, None]) -> Optional
     return identifier
 
 
+def get_title_value(title) -> str:
+    """Return the text of a Dataset title, which mappings set as text or (a list of) LiteralFields."""
+    if isinstance(title, (list, tuple)):
+        title = title[0] if title else None
+    if isinstance(title, LiteralField):
+        return str(title.value)
+    return "" if title is None else str(title)
+
+
+# Status of a Dataset in the report of a push
+STATUS_CREATED = "created"
+STATUS_UPDATED = "updated"
+STATUS_FAILED = "failed"
+# The Dataset was created, but its identifier could not be set to its URL in the FDP, so it kept its source identifier
+STATUS_IDENTIFIER_NOT_SET = "identifier-not-set"
+
+
+@dataclass
+class DatasetReportRow:
+    """What a push did with one Dataset: one row of the report written with --report."""
+
+    title: str
+    source_identifier: str
+    identifier: str
+    status: str
+    fdp_uri: str
+
+
+def write_report(rows: Iterable[DatasetReportRow], report_file) -> None:
+    """Write the report of a push as CSV to an open text file.
+
+    The file should be opened with encoding utf-8-sig (UTF-8 with a BOM, so Excel shows accented characters
+    correctly) and newline="" (so the csv module controls the line endings).
+    """
+    writer = csv.writer(report_file)
+    writer.writerow([field.name for field in fields(DatasetReportRow)])
+    for row in rows:
+        writer.writerow(astuple(row))
+
+
+def open_new_report(path: Union[str, Path]):
+    """Open a new report file for writing; an existing file is never overwritten (FileExistsError)."""
+    return Path(path).open("x", encoding="utf-8-sig", newline="")
+
+
 def _sparql_string(value: str) -> str:
     """Quote a text as a SPARQL string literal."""
     return json.dumps(value, ensure_ascii=False)
@@ -158,6 +206,8 @@ class FDPOutput:
         self.identifier_from_fdp = identifier_from_fdp
         # The records that could not be pushed, which make the push fail after all records were tried
         self.failures: List[str] = []
+        # One row per Dataset of the push, in the order of the input, for the report written with --report
+        self.report: List[DatasetReportRow] = []
         self._fdp_origins: Optional[Set[Tuple[str, str]]] = None
         self.fdpclient = FDPClient(self.fdp, fdp_username, fdp_password)
         self.sparqlclient = None
@@ -199,12 +249,19 @@ class FDPOutput:
 
         """
         self.failures = []
+        self.report = []
         if not self.sparqlclient:
             logger.warning(
                 "No SPARQL endpoint set: existing records in the FDP cannot be found, so every push adds them again"
             )
 
-        catalog_uri = self.push_catalog(input_obj.get("catalog") or [], input_obj["dataset"])
+        try:
+            catalog_uri = self.push_catalog(input_obj.get("catalog") or [], input_obj["dataset"])
+        except FDPError:
+            # Nothing is pushed without a catalog, so every Dataset is reported as failed
+            for dataset in input_obj["dataset"]:
+                self._report(dataset, STATUS_FAILED)
+            raise
 
         fdp_datasets = {}
         for dataset in input_obj["dataset"]:
@@ -336,8 +393,12 @@ class FDPOutput:
             # The record is created with this graph, so the graph is kept as it is for setting the identifier
             sent = Graph() + graph if created and self.identifier_from_fdp else None
             record_uri = self.push_record("dataset", graph, dataset["uri"], fdp_uri)
-            if sent is not None:
-                self.apply_identifier_from_fdp(sent, dataset["uri"], record_uri)
+            if sent is None:
+                self._report(dataset, STATUS_CREATED if created else STATUS_UPDATED, record_uri, identifier)
+            elif self.apply_identifier_from_fdp(sent, dataset["uri"], record_uri):
+                self._report(dataset, STATUS_CREATED, record_uri, str(record_uri))
+            else:
+                self._report(dataset, STATUS_IDENTIFIER_NOT_SET, record_uri, identifier)
             return record_uri
         except Exception as e:
             hint = (
@@ -347,9 +408,33 @@ class FDPOutput:
             )
             logger.warning("Error pushing dataset %s to FDP: %s%s", identifier, e, hint)
             self._fail(f"dataset {identifier}: {e}")
+            self._report(dataset, STATUS_FAILED)
         return None
 
-    def apply_identifier_from_fdp(self, graph: Graph, subject: URIRef, record_uri: URIRef) -> None:
+    def _report(
+        self,
+        dataset: Dict,
+        status: str,
+        fdp_uri: Optional[URIRef] = None,
+        identifier: Optional[str] = None,
+    ) -> None:
+        """Add a row for a Dataset to the report of the push.
+
+        identifier is the identifier the Dataset has in the FDP after the push. It is left empty when the push failed,
+        as then it is not known what the FDP holds.
+        """
+        model_object = dataset["model_object"]
+        self.report.append(
+            DatasetReportRow(
+                title=get_title_value(getattr(model_object, "title", None)),
+                source_identifier=get_identifier_value(getattr(model_object, "identifier", None)) or "",
+                identifier=identifier or "",
+                status=status,
+                fdp_uri=str(fdp_uri) if fdp_uri else "",
+            )
+        )
+
+    def apply_identifier_from_fdp(self, graph: Graph, subject: URIRef, record_uri: URIRef) -> bool:
         """Set the identifier of a Dataset that was just created to its URI, and report it when that fails.
 
         The FDP gives the record its URI when it creates it, so the identifier that is that URL is set afterwards, by
@@ -357,7 +442,8 @@ class FDPOutput:
         is new, so it has no links to children that the update would remove, and it keeps its state.
 
         The Dataset exists in the FDP, so it is still returned as pushed (its Distributions are pushed into it), but
-        the push is reported as failed when its identifier is not the URI it was asked to be.
+        the push is reported as failed when its identifier is not the URI it was asked to be. Returns whether the
+        identifier was set.
         """
         try:
             updated = Graph() + graph
@@ -366,9 +452,11 @@ class FDPOutput:
             updated.add((record_uri, DCTERMS.identifier, Literal(str(record_uri))))
             self.fdpclient.update_serialized(record_uri, updated)
             logger.info("Set the identifier of dataset %s to its URL", record_uri)
+            return True
         except Exception as e:
             logger.warning("Created dataset %s, but could not set its identifier to its URL: %s", record_uri, e)
             self._fail(f"dataset {record_uri} was created, but setting its identifier to its URL failed: {e}")
+            return False
 
     def push_distribution(self, distribution: Dict, dataset_uri: URIRef) -> Optional[URIRef]:
         """Push a Distribution into its Dataset in the FDP, and return its URI in the FDP (None when it failed)."""

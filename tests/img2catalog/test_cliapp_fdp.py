@@ -5,6 +5,7 @@ XNAT server, FDP) are simulated. Every push is run twice, as rerunning must upda
 """
 
 import copy
+import csv
 import datetime
 import pathlib
 from collections import Counter
@@ -821,3 +822,178 @@ def test_identifier_from_fdp_reports_a_dataset_whose_identifier_could_not_be_set
     assert result.exit_code == 1
     assert "setting its identifier to its URL failed" in result.output
     assert len(fdp.of_type("dataset")) == 5, "the datasets are created, and reported"
+
+
+# --report: a CSV with one row per dataset of the push
+
+
+def _xds_args(config=EXAMPLES / "xds" / "example_config.toml", csv=EXAMPLES / "xds" / "input_example.csv"):
+    return ["-c", str(config), "xds", "--input", str(csv), "map-xds"]
+
+
+def _read_report(path):
+    raw = path.read_bytes()
+    assert raw.startswith(b"\xef\xbb\xbf"), "the report starts with a UTF-8 BOM, so Excel reads it as UTF-8"
+    with path.open(encoding="utf-8-sig", newline="") as report_file:
+        return list(csv.DictReader(report_file))
+
+
+def test_report_lists_created_datasets_with_their_identifiers(fdp, isolated_cli_runner, tmp_path):
+    catalog = existing_catalog(fdp)
+    report = tmp_path / "report.csv"
+
+    run(isolated_cli_runner, _xds_args() + FDP_ARGS + ["-c", str(catalog), "--report", str(report)])
+
+    rows = _read_report(report)
+    assert list(rows[0]) == ["title", "source_identifier", "identifier", "status", "fdp_uri"]
+    assert len(rows) == 5
+    assert {row["title"] for row in rows} >= {"Máxima - CT - 2023"}, "accented characters are kept"
+    for row in rows:
+        assert row["status"] == "created"
+        assert row["source_identifier"].startswith("https://www.example.com/img-123/")
+        assert row["identifier"] == row["source_identifier"]
+        assert URIRef(row["fdp_uri"]) in fdp.of_type("dataset")
+        assert _identifier(fdp, URIRef(row["fdp_uri"])) == row["identifier"]
+
+
+def test_report_with_identifier_from_fdp_holds_the_url_as_identifier(fdp, isolated_cli_runner, tmp_path):
+    catalog = existing_catalog(fdp)
+    report = tmp_path / "report.csv"
+
+    run(
+        isolated_cli_runner,
+        _xds_args() + FDP_ARGS + ["-c", str(catalog), "--identifier-from-fdp", "--report", str(report)],
+    )
+
+    rows = _read_report(report)
+    assert len(rows) == 5
+    for row in rows:
+        assert row["status"] == "created"
+        assert row["identifier"] == row["fdp_uri"]
+        assert row["source_identifier"] != row["identifier"]
+        assert _identifier(fdp, URIRef(row["fdp_uri"])) == row["identifier"]
+
+
+def test_report_lists_updated_datasets(fdp, isolated_cli_runner, tmp_path):
+    catalog = existing_catalog(fdp)
+    config, csv = _xds_example_with_identifiers(tmp_path)
+    args = _xds_args(config, csv) + FDP_ARGS + ["-c", str(catalog)]
+    run(isolated_cli_runner, args)
+    report = tmp_path / "report.csv"
+
+    run(isolated_cli_runner, [*args, "--identifier-from-fdp", "--report", str(report)])
+
+    rows = _read_report(report)
+    assert {row["source_identifier"] for row in rows} == {f"https://www.example.com/img-123/ds-{x}" for x in "abcd"}
+    for row in rows:
+        assert row["status"] == "updated"
+        assert row["identifier"] == row["source_identifier"], "updated datasets keep their identifier"
+        assert URIRef(row["fdp_uri"]) in fdp.of_type("dataset")
+
+
+def test_report_is_written_when_datasets_fail(fdp, isolated_cli_runner, tmp_path):
+    catalog = existing_catalog(fdp)
+    original_create = fdp.create_and_publish
+    calls = []
+
+    def fail_second_dataset(record_type, graph):
+        if record_type == "dataset":
+            calls.append(graph)
+            if len(calls) == 2:
+                raise requests.HTTPError("500 Server Error")
+        return original_create(record_type, graph)
+
+    fdp.create_and_publish = fail_second_dataset
+    report = tmp_path / "report.csv"
+
+    result = isolated_cli_runner.invoke(
+        cli_click, _xds_args() + FDP_ARGS + ["-c", str(catalog), "--report", str(report)], catch_exceptions=False
+    )
+
+    assert result.exit_code == 1
+    rows = _read_report(report)
+    assert [row["status"] for row in rows] == ["created", "failed", "created", "created", "created"]
+    failed = rows[1]
+    assert failed["source_identifier"]
+    assert failed["title"]
+    assert failed["identifier"] == ""
+    assert failed["fdp_uri"] == ""
+
+
+def test_report_lists_datasets_whose_identifier_could_not_be_set(fdp, isolated_cli_runner, tmp_path):
+    catalog = existing_catalog(fdp)
+
+    def refuse_update(resource_uri, metadata):
+        raise requests.HTTPError("500 Server Error")
+
+    fdp.update_serialized = refuse_update
+    report = tmp_path / "report.csv"
+
+    result = isolated_cli_runner.invoke(
+        cli_click,
+        _xds_args() + FDP_ARGS + ["-c", str(catalog), "--identifier-from-fdp", "--report", str(report)],
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 1
+    rows = _read_report(report)
+    assert len(rows) == 5
+    for row in rows:
+        assert row["status"] == "identifier-not-set"
+        assert row["identifier"] == row["source_identifier"], "the dataset kept the identifier it was pushed with"
+        assert URIRef(row["fdp_uri"]) in fdp.of_type("dataset")
+
+
+def test_report_lists_every_dataset_as_failed_when_there_is_no_catalog(fdp, isolated_cli_runner, tmp_path):
+    report = tmp_path / "report.csv"
+
+    result = isolated_cli_runner.invoke(cli_click, _xds_args() + FDP_ARGS + ["--report", str(report)])
+
+    assert result.exit_code == 1
+    assert "No catalog URI set to push to" in result.output
+    rows = _read_report(report)
+    assert len(rows) == 5
+    assert {row["status"] for row in rows} == {"failed"}
+
+
+def test_existing_report_stops_before_pushing_and_is_kept(fdp, isolated_cli_runner, tmp_path):
+    catalog = existing_catalog(fdp)
+    report = tmp_path / "report.csv"
+    report.write_text("earlier report\n")
+
+    result = isolated_cli_runner.invoke(
+        cli_click, _xds_args() + FDP_ARGS + ["-c", str(catalog), "--report", str(report)]
+    )
+
+    assert result.exit_code == 1
+    assert "already exists" in result.output
+    assert report.read_text() == "earlier report\n"
+    assert list(fdp.of_type("dataset")) == []
+
+
+def test_report_in_a_missing_folder_stops_before_pushing(fdp, isolated_cli_runner, tmp_path):
+    catalog = existing_catalog(fdp)
+    report = tmp_path / "missing" / "report.csv"
+
+    result = isolated_cli_runner.invoke(
+        cli_click, _xds_args() + FDP_ARGS + ["-c", str(catalog), "--report", str(report)]
+    )
+
+    assert result.exit_code == 1
+    assert "Cannot write the report file" in result.output
+    assert list(fdp.of_type("dataset")) == []
+
+
+def test_ega_report_lists_its_datasets(fdp, default_ega_dataset, isolated_cli_runner, tmp_path):
+    report = tmp_path / "report.csv"
+    args = ["-c", str(EXAMPLES / "ega" / "example_config.toml"), "ega", "-a", "EGAD00001005083", "map-ega-hriv2"]
+
+    with patch("img2catalog.cli_app.fetch_ega_datasets", return_value=[default_ega_dataset]):
+        run(isolated_cli_runner, args + FDP_ARGS + ["--report", str(report)])
+
+    rows = _read_report(report)
+    assert len(rows) == 1
+    assert rows[0]["status"] == "created"
+    assert rows[0]["title"]
+    assert rows[0]["source_identifier"]
+    assert rows[0]["identifier"] == rows[0]["source_identifier"]
