@@ -17,6 +17,7 @@ from img2catalog.outputs.fdp import (
     STATUS_FAILED,
     DatasetReportRow,
     FDPOutput,
+    FDPPushError,
     escape_formula,
     get_title_value,
     write_report,
@@ -70,7 +71,7 @@ def fdp_output():
 def test_a_dataset_that_cannot_be_mapped_to_a_graph_is_reported_as_failed(fdp_output):
     datasets = _datasets("a", "b", "c", broken=("b",))
 
-    with pytest.raises(Exception, match="1 record"):
+    with pytest.raises(FDPPushError, match="1 record"):
         fdp_output.push_to_fdp({"dataset": datasets})
 
     assert [row.status for row in fdp_output.report] == [STATUS_CREATED, STATUS_FAILED, STATUS_CREATED]
@@ -103,8 +104,9 @@ def test_every_dataset_gets_a_row_when_the_push_is_interrupted(fdp_output):
 def test_a_dataset_created_but_not_published_is_reported_with_its_url(fdp_output):
     fdp_output.fdpclient.publish_fails = True
 
-    with pytest.raises(Exception, match="publishing it failed"):
-        fdp_output.push_to_fdp({"dataset": _datasets("a")})
+    mapped = {"dataset": _datasets("a")}
+    with pytest.raises(FDPPushError, match="publishing it failed"):
+        fdp_output.push_to_fdp(mapped)
 
     (row,) = fdp_output.report
     assert row.status == STATUS_CREATED
@@ -118,8 +120,9 @@ def test_a_dataset_created_but_not_published_gets_its_url_as_identifier(fdp_outp
     fdp_output.identifier_from_fdp = True
     fdp_output.fdpclient.publish_fails = True
 
-    with pytest.raises(Exception, match="publishing it failed"):
-        fdp_output.push_to_fdp({"dataset": _datasets("a")})
+    mapped = {"dataset": _datasets("a")}
+    with pytest.raises(FDPPushError, match="publishing it failed"):
+        fdp_output.push_to_fdp(mapped)
 
     (row,) = fdp_output.report
     assert row.status == STATUS_CREATED
@@ -185,8 +188,9 @@ def test_an_unreachable_fdp_is_reported_per_dataset(fdp_output):
     unreachable = patch.object(
         fdp_output.fdpclient, "post_serialized", side_effect=requests.ConnectionError("unreachable")
     )
-    with unreachable, pytest.raises(Exception, match="2 record"):
-        fdp_output.push_to_fdp({"dataset": _datasets("a", "b")})
+    mapped = {"dataset": _datasets("a", "b")}
+    with unreachable, pytest.raises(FDPPushError, match="2 record"):
+        fdp_output.push_to_fdp(mapped)
 
     assert [(row.status, row.error) for row in fdp_output.report] == [(STATUS_FAILED, "unreachable")] * 2
 
@@ -197,8 +201,9 @@ def test_a_dataset_created_when_the_push_is_interrupted_is_reported_with_its_url
     def interrupt(record_url):
         raise KeyboardInterrupt
 
+    mapped = {"dataset": _datasets("a", "b")}
     with patch.object(fdp_output.fdpclient, "publish_record", side_effect=interrupt), pytest.raises(KeyboardInterrupt):
-        fdp_output.push_to_fdp({"dataset": _datasets("a", "b")})
+        fdp_output.push_to_fdp(mapped)
 
     created, not_pushed = fdp_output.report
     assert created.status == STATUS_CREATED
@@ -226,8 +231,9 @@ def test_a_created_record_without_location_is_reported(fdp_output):
     no_location = Mock(headers={})
 
     no_uri = patch.object(fdp_output.fdpclient, "post_serialized", return_value=no_location)
-    with no_uri, pytest.raises(Exception, match="1 record"):
-        fdp_output.push_to_fdp({"dataset": _datasets("a")})
+    mapped = {"dataset": _datasets("a")}
+    with no_uri, pytest.raises(FDPPushError, match="1 record"):
+        fdp_output.push_to_fdp(mapped)
 
     (row,) = fdp_output.report
     assert row.status == STATUS_FAILED
@@ -236,8 +242,9 @@ def test_a_created_record_without_location_is_reported(fdp_output):
 
 def test_an_error_without_message_is_reported_by_its_type(fdp_output):
     failing = patch.object(fdp_output.fdpclient, "post_serialized", side_effect=TimeoutError())
-    with failing, pytest.raises(Exception, match="1 record"):
-        fdp_output.push_to_fdp({"dataset": _datasets("a")})
+    mapped = {"dataset": _datasets("a")}
+    with failing, pytest.raises(FDPPushError, match="1 record"):
+        fdp_output.push_to_fdp(mapped)
 
     assert fdp_output.report[0].error == "TimeoutError"
 
