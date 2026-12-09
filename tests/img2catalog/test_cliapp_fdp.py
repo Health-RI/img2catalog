@@ -7,7 +7,9 @@ XNAT server, FDP) are simulated. Every push is run twice, as rerunning must upda
 import copy
 import csv
 import datetime
+import os
 import pathlib
+import signal
 from collections import Counter
 from unittest.mock import MagicMock, patch
 
@@ -16,8 +18,10 @@ import requests
 from fairclient.sparqlclient import FDPSPARQLClient
 from fairclient.utils import rewrite_graph_subject
 from rdflib import DCAT, DCTERMS, RDF, BNode, Graph, Literal, Namespace, URIRef
+from sempyro.hri_dcat import HRICatalog
 
 from img2catalog.cli_app import cli_click
+from img2catalog.outputs.fdp import FDPOutput
 
 from .outputs.fake_fdp import FDP_ROOT, FDP_URL, FakeFDP, FakeSPARQLEndpoint
 
@@ -831,6 +835,15 @@ def _xds_args(config=EXAMPLES / "xds" / "example_config.toml", csv=EXAMPLES / "x
     return ["-c", str(config), "xds", "--input", str(csv), "map-xds"]
 
 
+XDS_EXAMPLE_TITLES = [
+    "Hospital A - CT - 2024",
+    "Hospital A - MR - 2024",
+    "Hospital B - CT - 2024",
+    "Hospital B - CT - 2023",
+    "Máxima - CT - 2023",
+]
+
+
 def _read_report(path):
     raw = path.read_bytes()
     assert raw.startswith(b"\xef\xbb\xbf"), "the report starts with a UTF-8 BOM, so Excel reads it as UTF-8"
@@ -847,7 +860,11 @@ def test_report_lists_created_datasets_with_their_identifiers(fdp, isolated_cli_
     rows = _read_report(report)
     assert list(rows[0]) == ["title", "source_identifier", "identifier", "status", "fdp_uri", "error"]
     assert len(rows) == 5
-    assert {row["title"] for row in rows} >= {"Máxima - CT - 2023"}, "accented characters are kept"
+    # Every row has the title of its own dataset; accented characters are kept
+    assert sorted(row["title"] for row in rows) == sorted(XDS_EXAMPLE_TITLES)
+    for row in rows:
+        dataset = URIRef(row["fdp_uri"])
+        assert row["title"] == str(fdp.records[dataset].value(dataset, DCTERMS.title))
     for row in rows:
         assert row["status"] == "created"
         assert row["error"] == ""
@@ -1137,6 +1154,91 @@ def test_ega_report_lists_its_datasets(fdp, default_ega_dataset, isolated_cli_ru
     rows = _read_report(report)
     assert len(rows) == 1
     assert rows[0]["status"] == "created"
-    assert rows[0]["title"]
-    assert rows[0]["source_identifier"]
+    assert rows[0]["title"] == default_ega_dataset["title"]
+    assert rows[0]["source_identifier"] == "https://ega-archive.org/datasets/EGAD00001005083"
     assert rows[0]["identifier"] == rows[0]["source_identifier"]
+
+
+def test_report_is_written_when_the_push_gets_sigterm(fdp, isolated_cli_runner, tmp_path):
+    catalog = existing_catalog(fdp)
+    report = tmp_path / "report.csv"
+    push_dataset = FDPOutput.push_dataset
+    pushed = []
+
+    def terminate_at_third(self, dataset, catalog_uri):
+        if len(pushed) == 2:
+            os.kill(os.getpid(), signal.SIGTERM)
+        pushed.append(dataset)
+        return push_dataset(self, dataset, catalog_uri)
+
+    with patch.object(FDPOutput, "push_dataset", terminate_at_third):
+        result = isolated_cli_runner.invoke(
+            cli_click, _xds_args() + FDP_ARGS + ["-c", str(catalog), "--report", str(report)]
+        )
+
+    assert result.exit_code == 1
+    assert "Stopped by SIGTERM: the push was stopped" in result.output
+    assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL, "the handler is removed again"
+    rows = _read_report(report)
+    assert [row["status"] for row in rows] == ["created", "created", "failed", "failed", "failed"]
+    assert all("the push stopped before it" in row["error"] for row in rows[2:])
+    assert len(fdp.of_type("dataset")) == 2
+
+
+def test_report_gives_the_url_of_a_dataset_created_when_the_answer_was_lost(fdp, isolated_cli_runner, tmp_path):
+    """The FDP created the dataset, but the client got a timeout, so the dataset is looked up by its identifier."""
+    catalog = existing_catalog(fdp)
+    create = fdp.post_serialized
+
+    def lose_the_answer(resource_type, metadata):
+        create(resource_type, metadata)
+        raise requests.ReadTimeout("read timed out")
+
+    report = tmp_path / "report.csv"
+    with patch.object(fdp, "post_serialized", side_effect=lose_the_answer):
+        result = isolated_cli_runner.invoke(
+            cli_click, _xds_args() + FDP_ARGS + ["-c", str(catalog), "--report", str(report)]
+        )
+
+    assert result.exit_code == 1
+    rows = _read_report(report)
+    assert len(rows) == 5
+    for row in rows:
+        assert row["status"] == "failed"
+        assert URIRef(row["fdp_uri"]) in fdp.of_type("dataset")
+        assert row["identifier"] == row["source_identifier"]
+        assert row["error"].startswith("read timed out; the FDP holds a dataset with this identifier at ")
+
+
+def test_report_gives_the_url_of_a_dataset_whose_update_failed(fdp, isolated_cli_runner, tmp_path):
+    catalog = existing_catalog(fdp)
+    config, csv_file = _xds_example_with_identifiers(tmp_path)
+    args = _xds_args(config, csv_file) + FDP_ARGS + ["-c", str(catalog)]
+    run(isolated_cli_runner, args)
+    report = tmp_path / "report.csv"
+
+    with patch.object(fdp, "update_serialized", side_effect=requests.HTTPError("500 Server Error")):
+        result = isolated_cli_runner.invoke(cli_click, [*args, "--report", str(report)], catch_exceptions=False)
+
+    assert result.exit_code == 1
+    rows = _read_report(report)
+    assert len(rows) == 4
+    for row in rows:
+        assert row["status"] == "failed"
+        assert URIRef(row["fdp_uri"]) in fdp.of_type("dataset")
+        assert row["identifier"] == row["source_identifier"]
+        assert "500 Server Error" in row["error"]
+
+
+def test_catalog_that_cannot_be_mapped_to_a_graph_is_reported(fdp, default_ega_dataset, isolated_cli_runner, tmp_path):
+    report = tmp_path / "report.csv"
+    with patch.object(HRICatalog, "to_graph", side_effect=ValueError("bad value")):
+        result = invoke(isolated_cli_runner, ega_args() + FDP_ARGS + ["--report", str(report)], [default_ega_dataset])
+
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit), "reported as an error, not a traceback"
+    assert "so no records are pushed: bad value" in result.output
+    (row,) = _read_report(report)
+    assert row["status"] == "failed"
+    assert row["error"].startswith("not pushed, as there is no catalog to push it into")
+    assert fdp.records == {}

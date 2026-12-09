@@ -175,9 +175,9 @@ img2catalog -c examples/xds/example_config.toml xds --input examples/xds/input_e
 |---------------------|---------------------------------------------------------------------------------------------------------|
 | `title`             | Title of the dataset (the English one, if it has titles in more languages).                            |
 | `source_identifier` | The identifier (`dct:identifier`) the dataset was pushed with: given in the source, or generated.      |
-| `identifier`        | The identifier the dataset has in the FDP after the push. With `--identifier-from-fdp`, its URL in the FDP for datasets that were created; otherwise the same as `source_identifier`. Datasets that were updated keep `source_identifier`, also with `--identifier-from-fdp`, as they are found and updated by it. Empty when the dataset was not pushed. |
-| `status`            | `created`, `updated`, `failed` (not pushed), or `identifier-not-set`: created, but its identifier could not be set to its URL (it kept `source_identifier`). |
-| `fdp_uri`           | URL of the dataset in the FDP. Empty when the dataset was not pushed.                                   |
+| `identifier`        | The identifier the dataset has in the FDP after the push. With `--identifier-from-fdp`, its URL in the FDP for datasets that were created; otherwise the same as `source_identifier`. Datasets that were updated keep `source_identifier`, also with `--identifier-from-fdp`, as they are found and updated by it. Empty when the FDP is not known to hold the dataset. |
+| `status`            | `created`, `updated`, `failed` (not pushed, or the push did not go through; when the FDP holds the dataset after all, e.g. the FDP created it but its answer was lost, `fdp_uri` gives it and a rerun updates it), or `identifier-not-set`: created, but its identifier could not be set to its URL (it kept `source_identifier`). |
+| `fdp_uri`           | URL of the dataset in the FDP. Empty when the FDP is not known to hold the dataset.                     |
 | `error`             | What went wrong for the dataset; empty when nothing did. A dataset can be `created` or `updated` and still have an error, e.g. when it could not be published (it is a draft in the FDP, which a rerun publishes), one of its distributions could not be pushed, the push was stopped after the FDP had it, or its catalog could not be updated or published (a catalog that is not published is not shown, nor are its datasets). |
 
 - The file is UTF-8 with a BOM, so Excel shows accented characters correctly. A `title` or `error` that starts with
@@ -189,7 +189,8 @@ img2catalog -c examples/xds/example_config.toml xds --input examples/xds/input_e
   push, the partly written file is removed and `img2catalog` exits with an error.
 - Every dataset gets a row, also when the push fails: the report is written, after which `img2catalog` exits with an
   error (see above). Datasets that were not pushed, e.g. because no catalog is known to push into or the run was
-  stopped, are listed as `failed`, with the reason in `error`.
+  stopped (Ctrl-C, or SIGTERM from e.g. a scheduler), are listed as `failed`, with the reason in `error`. A run that is
+  killed (SIGKILL) leaves an empty report file; remove it before running again with the same path.
 - Writing the identifiers back to the source is not done by `img2catalog`.
 
 ### Configuration XNAT
