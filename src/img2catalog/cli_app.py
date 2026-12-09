@@ -1,5 +1,8 @@
 import logging
+import signal
+import threading
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -355,6 +358,8 @@ def output_fdp(
     except FDPError as e:
         # Exit with an error, so that scripts and schedulers notice that the FDP is not up to date
         raise click.ClickException(str(e)) from e
+    except TerminatedError as e:
+        raise click.ClickException(f"{e}: the push was stopped, and the report lists how far it got") from e
 
 
 def _push_with_report(fdp_output: FDPOutput, mapped_objects: Dict, report: Path) -> None:
@@ -377,7 +382,8 @@ def _push_with_report(fdp_output: FDPOutput, mapped_objects: Dict, report: Path)
         raise click.ClickException(f"Cannot write the report file {report}: {e}") from e
 
     try:
-        fdp_output.push_to_fdp(mapped_objects)
+        with _stop_on_sigterm():
+            fdp_output.push_to_fdp(mapped_objects)
     except BaseException:
         try:
             _write_report(fdp_output, report_file, report)
@@ -388,6 +394,34 @@ def _push_with_report(fdp_output: FDPOutput, mapped_objects: Dict, report: Path)
         _write_report(fdp_output, report_file, report)
     except OSError as e:
         raise click.ClickException(str(e)) from e
+
+
+class TerminatedError(BaseException):
+    """The process got SIGTERM (e.g. from a scheduler or container stop) while pushing.
+
+    Like KeyboardInterrupt not an Exception, so the push stops instead of going on with the next record.
+    """
+
+
+@contextmanager
+def _stop_on_sigterm():
+    """Turn SIGTERM into an error while pushing, so the report is still written when the process is stopped.
+
+    By default SIGTERM ends the process at once, which would leave an empty report file. SIGKILL cannot be handled.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        # Signal handlers can only be set from the main thread
+        yield
+        return
+
+    def terminate(signum, frame):
+        raise TerminatedError("Stopped by SIGTERM")
+
+    previous = signal.signal(signal.SIGTERM, terminate)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 
 def _write_report(fdp_output: FDPOutput, report_file, report: Path) -> None:
