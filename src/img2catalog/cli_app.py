@@ -48,7 +48,7 @@ from img2catalog.mappings.xds import (
     map_xds_to_healthri_dcat_dataset,
 )
 from img2catalog.mappings.xnat import map_xnat_to_healthriv2
-from img2catalog.outputs.fdp import FDPError, FDPOutput
+from img2catalog.outputs.fdp import FDPError, FDPOutput, open_new_report, write_report
 from img2catalog.outputs.rdf import RDFOutput
 
 logger = logging.getLogger(__name__)
@@ -299,6 +299,16 @@ def output_rdf(ctx: click.Context, output: click.Path, format: str):
         "FDP and are updated are left as they are."
     ),
 )
+@click.option(
+    "--report",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=None,
+    help=(
+        "Write a CSV file to this path with one row per dataset: its title, source_identifier (the identifier it was "
+        "pushed with), identifier (the identifier it has in the FDP), status (created, updated, failed or "
+        "identifier-not-set) and fdp_uri. The file must not exist yet. It is also written when datasets fail to push."
+    ),
+)
 @mapping_xnat_healthriv2.command(name="fdp")
 @click.pass_context
 def output_fdp(
@@ -312,10 +322,16 @@ def output_fdp(
     sparql_username: str,
     sparql_password: str,
     identifier_from_fdp: bool,
+    report: Optional[Path],
 ):
     """Push metadata to a FAIR Data Point (FDP): the Catalog, Datasets and Distributions."""
     config = ctx.obj["config"]
     mapped_objects = ctx.obj["mapped_objects"]
+
+    if report is not None and report.exists():
+        # Checked before anything is pushed, so an earlier report (e.g. one with identifiers still to be written back
+        # to the source) is never replaced
+        raise click.ClickException(f"The report file {report} already exists; give another path or remove it first")
 
     if identifier_from_fdp and "identifier" in (config.get("xds", {}).get("column_mapping") or {}).values():
         logger.warning(
@@ -336,10 +352,34 @@ def output_fdp(
             sparql_password=sparql_password,
             identifier_from_fdp=identifier_from_fdp,
         )
-        fdp_output.push_to_fdp(mapped_objects)
+        if report is None:
+            fdp_output.push_to_fdp(mapped_objects)
+        else:
+            _push_with_report(fdp_output, mapped_objects, report)
     except FDPError as e:
         # Exit with an error, so that scripts and schedulers notice that the FDP is not up to date
         raise click.ClickException(str(e)) from e
+
+
+def _push_with_report(fdp_output: FDPOutput, mapped_objects: Dict, report: Path) -> None:
+    """Push to the FDP and write the report of the push, also when the push fails."""
+    try:
+        # Created before pushing (and never overwriting a file), so a path that cannot be written stops the run before
+        # anything is pushed
+        report_file = open_new_report(report)
+    except FileExistsError as e:
+        raise click.ClickException(
+            f"The report file {report} already exists; give another path or remove it first"
+        ) from e
+    except OSError as e:
+        raise click.ClickException(f"Cannot write the report file {report}: {e}") from e
+
+    with report_file:
+        try:
+            fdp_output.push_to_fdp(mapped_objects)
+        finally:
+            write_report(fdp_output.report, report_file)
+            logger.info("Wrote the report of %d dataset(s) to %s", len(fdp_output.report), report)
 
 
 @click.group(name="xnat-project")
