@@ -4,7 +4,7 @@ import csv
 import io
 from dataclasses import dataclass, field
 from typing import List
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 import requests
@@ -189,3 +189,63 @@ def test_an_unreachable_fdp_is_reported_per_dataset(fdp_output):
         fdp_output.push_to_fdp({"dataset": _datasets("a", "b")})
 
     assert [(row.status, row.error) for row in fdp_output.report] == [(STATUS_FAILED, "unreachable")] * 2
+
+
+def test_a_dataset_created_when_the_push_is_interrupted_is_reported_with_its_url(fdp_output):
+    """An interrupt after the FDP created the dataset, but before its URI was returned, e.g. while publishing it."""
+
+    def interrupt(record_url):
+        raise KeyboardInterrupt
+
+    with patch.object(fdp_output.fdpclient, "publish_record", side_effect=interrupt), pytest.raises(KeyboardInterrupt):
+        fdp_output.push_to_fdp({"dataset": _datasets("a", "b")})
+
+    created, not_pushed = fdp_output.report
+    assert created.status == STATUS_CREATED
+    assert created.fdp_uri == f"{FDP_URL}/dataset/1"
+    assert created.identifier == "id-a"
+    assert created.error == "push stopped: KeyboardInterrupt"
+    assert (not_pushed.status, not_pushed.fdp_uri) == (STATUS_FAILED, "")
+    assert "the push stopped before it" in not_pushed.error
+
+
+def test_datasets_with_the_same_uri_each_get_their_own_row(fdp_output, caplog):
+    first, second = _datasets("a", "b")
+    second["uri"] = first["uri"]
+
+    fdp_output.push_to_fdp({"dataset": [first, second]})
+
+    assert [(row.source_identifier, row.fdp_uri) for row in fdp_output.report] == [
+        ("id-a", f"{FDP_URL}/dataset/1"),
+        ("id-b", f"{FDP_URL}/dataset/2"),
+    ]
+    assert "More than one Dataset has the URI" in caplog.text
+
+
+def test_a_created_record_without_location_is_reported(fdp_output):
+    no_location = Mock(headers={})
+
+    no_uri = patch.object(fdp_output.fdpclient, "post_serialized", return_value=no_location)
+    with no_uri, pytest.raises(Exception, match="1 record"):
+        fdp_output.push_to_fdp({"dataset": _datasets("a")})
+
+    (row,) = fdp_output.report
+    assert row.status == STATUS_FAILED
+    assert "did not return the URI of the created dataset (no Location header)" in row.error
+
+
+def test_an_error_without_message_is_reported_by_its_type(fdp_output):
+    failing = patch.object(fdp_output.fdpclient, "post_serialized", side_effect=TimeoutError())
+    with failing, pytest.raises(Exception, match="1 record"):
+        fdp_output.push_to_fdp({"dataset": _datasets("a")})
+
+    assert fdp_output.report[0].error == "TimeoutError"
+
+
+def test_report_escapes_formulas_in_the_error():
+    row = DatasetReportRow("t", "id", "id", STATUS_FAILED, "", error="=cmd|' /C calc'!A0")
+    out = io.StringIO()
+
+    write_report([row], out)
+
+    assert next(csv.DictReader(io.StringIO(out.getvalue())))["error"] == "'=cmd|' /C calc'!A0"
