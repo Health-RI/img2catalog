@@ -987,7 +987,7 @@ def test_existing_report_stops_before_pushing_and_is_kept(fdp, isolated_cli_runn
         cli_click, _xds_args() + FDP_ARGS + ["-c", str(catalog), "--report", str(report)]
     )
 
-    assert result.exit_code == 1
+    assert result.exit_code == 2, "a usage error, before the FDP is logged in to"
     assert "already exists" in result.output
     assert report.read_text() == "earlier report\n"
     assert list(fdp.of_type("dataset")) == []
@@ -1001,8 +1001,8 @@ def test_report_in_a_missing_folder_stops_before_pushing(fdp, isolated_cli_runne
         cli_click, _xds_args() + FDP_ARGS + ["-c", str(catalog), "--report", str(report)]
     )
 
-    assert result.exit_code == 1
-    assert "Cannot write the report file" in result.output
+    assert result.exit_code == 2
+    assert "of the report file does not exist" in result.output
     assert list(fdp.of_type("dataset")) == []
 
 
@@ -1242,3 +1242,52 @@ def test_catalog_that_cannot_be_mapped_to_a_graph_is_reported(fdp, default_ega_d
     assert row["status"] == "failed"
     assert row["error"].startswith("not pushed, as there is no catalog to push it into")
     assert fdp.records == {}
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        [],
+        ["--identifier-from-fdp"],
+        ["-s", f"{FDP_URL}/sparql"],
+        ["--update-catalog"],
+    ],
+)
+def test_report_needs_a_path(fdp, isolated_cli_runner, tmp_path, after):
+    """click takes the next word as the value of --report, also when it is another option, which is refused."""
+    catalog = existing_catalog(fdp)
+
+    with patch("img2catalog.cli_app.FDPOutput") as fdp_output:
+        result = isolated_cli_runner.invoke(
+            cli_click, _xds_args() + FDP_ARGS + ["-c", str(catalog), "--report", *after]
+        )
+
+    assert result.exit_code == 2
+    assert "'--report'" in result.output
+    assert "requires an argument" in result.output or "needs the path of the report file" in result.output
+    fdp_output.assert_not_called()
+    assert not any(pathlib.Path(word).exists() for word in after), "no report file named after an option"
+    assert list(fdp.of_type("dataset")) == []
+
+
+@pytest.mark.parametrize("path", ["", " ", "-"])
+def test_report_refuses_an_empty_or_option_like_path(fdp, isolated_cli_runner, path):
+    catalog = existing_catalog(fdp)
+
+    result = isolated_cli_runner.invoke(cli_click, _xds_args() + FDP_ARGS + ["-c", str(catalog), "--report", path])
+
+    assert result.exit_code == 2
+    assert "'--report'" in result.output
+    assert list(fdp.of_type("dataset")) == []
+
+
+def test_report_refuses_a_folder(fdp, isolated_cli_runner, tmp_path):
+    catalog = existing_catalog(fdp)
+
+    result = isolated_cli_runner.invoke(
+        cli_click, _xds_args() + FDP_ARGS + ["-c", str(catalog), "--report", str(tmp_path)]
+    )
+
+    assert result.exit_code == 2
+    assert "is a directory" in result.output
+    assert list(fdp.of_type("dataset")) == []
