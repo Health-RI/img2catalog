@@ -362,6 +362,10 @@ def output_fdp(
         raise click.ClickException(str(e)) from e
 
 
+# How click names the --report option in its error messages
+REPORT_OPTION_HINT = "'--report'"
+
+
 def check_report_path(report: Optional[Path]) -> Optional[Path]:
     """Check the path given with --report before anything is pushed (or the FDP is logged in to).
 
@@ -374,17 +378,19 @@ def check_report_path(report: Optional[Path]) -> Optional[Path]:
     text = str(report)
     if not text.strip() or text.startswith("-"):
         raise click.BadParameter(
-            f"needs the path of the report file, not {text!r} (e.g. --report report.csv)", param_hint="'--report'"
+            f"needs the path of the report file, not {text!r} (e.g. --report report.csv)", param_hint=REPORT_OPTION_HINT
         )
     if report.exists():
         raise click.BadParameter(
             f"the report file {report} already exists (e.g. from an earlier run, possibly one that was stopped); give "
             "another path, or remove it first if it is no longer needed",
-            param_hint="'--report'",
+            param_hint=REPORT_OPTION_HINT,
         )
     folder = report.parent
     if not folder.is_dir():
-        raise click.BadParameter(f"the folder {folder} of the report file does not exist", param_hint="'--report'")
+        raise click.BadParameter(
+            f"the folder {folder} of the report file does not exist", param_hint=REPORT_OPTION_HINT
+        )
     return report
 
 
