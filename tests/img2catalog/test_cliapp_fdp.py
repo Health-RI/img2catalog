@@ -259,7 +259,7 @@ def test_xnat_pushes_catalog_and_datasets_with_contact_points(fdp, isolated_cli_
 
 def test_ega_skips_distributions_of_dataset_that_failed(fdp, default_ega_dataset, isolated_cli_runner, caplog):
     args = ["-c", str(EXAMPLES / "ega" / "example_config.toml"), "ega", "-a", "EGAD00001005083", "map-ega-hriv2"]
-    create_record = fdp.create_and_publish
+    create_record = fdp.post_serialized
 
     def refuse_datasets(resource_type, metadata):
         if resource_type == "dataset":
@@ -267,7 +267,7 @@ def test_ega_skips_distributions_of_dataset_that_failed(fdp, default_ega_dataset
         return create_record(resource_type, metadata)
 
     ega = patch("img2catalog.cli_app.fetch_ega_datasets", return_value=[default_ega_dataset])
-    with ega, patch.object(fdp, "create_and_publish", side_effect=refuse_datasets):
+    with ega, patch.object(fdp, "post_serialized", side_effect=refuse_datasets):
         result = isolated_cli_runner.invoke(cli_click, args + FDP_ARGS)
 
     # The failed push is reported, so that scripts notice that the FDP is not up to date
@@ -280,7 +280,7 @@ def test_ega_skips_distributions_of_dataset_that_failed(fdp, default_ega_dataset
 
 def test_ega_reports_failed_distribution_but_pushes_the_rest(fdp, default_ega_dataset, isolated_cli_runner):
     args = ["-c", str(EXAMPLES / "ega" / "example_config.toml"), "ega", "-a", "EGAD00001005083", "map-ega-hriv2"]
-    create_record = fdp.create_and_publish
+    create_record = fdp.post_serialized
 
     def refuse_distributions(resource_type, metadata):
         if resource_type == "distribution":
@@ -288,7 +288,7 @@ def test_ega_reports_failed_distribution_but_pushes_the_rest(fdp, default_ega_da
         return create_record(resource_type, metadata)
 
     ega = patch("img2catalog.cli_app.fetch_ega_datasets", return_value=[default_ega_dataset])
-    with ega, patch.object(fdp, "create_and_publish", side_effect=refuse_distributions):
+    with ega, patch.object(fdp, "post_serialized", side_effect=refuse_distributions):
         result = isolated_cli_runner.invoke(cli_click, args + FDP_ARGS)
 
     assert result.exit_code == 1
@@ -574,14 +574,14 @@ def test_ega_pushes_datasets_into_given_catalog_when_updating_it_fails(fdp, defa
 
 
 def test_ega_pushes_nothing_when_the_catalog_cannot_be_created(fdp, default_ega_dataset, isolated_cli_runner):
-    create_record = fdp.create_and_publish
+    create_record = fdp.post_serialized
 
     def refuse_catalogs(resource_type, metadata):
         if resource_type == "catalog":
             raise ValueError("400 Bad Request")
         return create_record(resource_type, metadata)
 
-    with patch.object(fdp, "create_and_publish", side_effect=refuse_catalogs):
+    with patch.object(fdp, "post_serialized", side_effect=refuse_catalogs):
         result = invoke(isolated_cli_runner, ega_args() + FDP_ARGS, [default_ega_dataset])
 
     assert result.exit_code == 1
@@ -845,11 +845,12 @@ def test_report_lists_created_datasets_with_their_identifiers(fdp, isolated_cli_
     run(isolated_cli_runner, _xds_args() + FDP_ARGS + ["-c", str(catalog), "--report", str(report)])
 
     rows = _read_report(report)
-    assert list(rows[0]) == ["title", "source_identifier", "identifier", "status", "fdp_uri"]
+    assert list(rows[0]) == ["title", "source_identifier", "identifier", "status", "fdp_uri", "error"]
     assert len(rows) == 5
     assert {row["title"] for row in rows} >= {"Máxima - CT - 2023"}, "accented characters are kept"
     for row in rows:
         assert row["status"] == "created"
+        assert row["error"] == ""
         assert row["source_identifier"].startswith("https://www.example.com/img-123/")
         assert row["identifier"] == row["source_identifier"]
         assert URIRef(row["fdp_uri"]) in fdp.of_type("dataset")
@@ -893,17 +894,17 @@ def test_report_lists_updated_datasets(fdp, isolated_cli_runner, tmp_path):
 
 def test_report_is_written_when_datasets_fail(fdp, isolated_cli_runner, tmp_path):
     catalog = existing_catalog(fdp)
-    original_create = fdp.create_and_publish
+    original_create = fdp.post_serialized
     calls = []
 
-    def fail_second_dataset(record_type, graph):
-        if record_type == "dataset":
-            calls.append(graph)
+    def fail_second_dataset(resource_type, metadata):
+        if resource_type == "dataset":
+            calls.append(metadata)
             if len(calls) == 2:
                 raise requests.HTTPError("500 Server Error")
-        return original_create(record_type, graph)
+        return original_create(resource_type, metadata)
 
-    fdp.create_and_publish = fail_second_dataset
+    fdp.post_serialized = fail_second_dataset
     report = tmp_path / "report.csv"
 
     result = isolated_cli_runner.invoke(
@@ -918,6 +919,8 @@ def test_report_is_written_when_datasets_fail(fdp, isolated_cli_runner, tmp_path
     assert failed["title"]
     assert failed["identifier"] == ""
     assert failed["fdp_uri"] == ""
+    assert failed["error"] == "500 Server Error"
+    assert all(row["error"] == "" for row in rows if row is not failed)
 
 
 def test_report_lists_datasets_whose_identifier_could_not_be_set(fdp, isolated_cli_runner, tmp_path):
@@ -940,6 +943,7 @@ def test_report_lists_datasets_whose_identifier_could_not_be_set(fdp, isolated_c
     assert len(rows) == 5
     for row in rows:
         assert row["status"] == "identifier-not-set"
+        assert row["error"] == "identifier not set to its URL: 500 Server Error"
         assert row["identifier"] == row["source_identifier"], "the dataset kept the identifier it was pushed with"
         assert URIRef(row["fdp_uri"]) in fdp.of_type("dataset")
 
@@ -954,6 +958,7 @@ def test_report_lists_every_dataset_as_failed_when_there_is_no_catalog(fdp, isol
     rows = _read_report(report)
     assert len(rows) == 5
     assert {row["status"] for row in rows} == {"failed"}
+    assert all(row["error"].startswith("not pushed, as there is no catalog to push it into") for row in rows)
 
 
 def test_existing_report_stops_before_pushing_and_is_kept(fdp, isolated_cli_runner, tmp_path):
@@ -982,6 +987,116 @@ def test_report_in_a_missing_folder_stops_before_pushing(fdp, isolated_cli_runne
     assert result.exit_code == 1
     assert "Cannot write the report file" in result.output
     assert list(fdp.of_type("dataset")) == []
+
+
+def test_report_lists_updated_datasets_that_may_not_be_published(fdp, isolated_cli_runner, tmp_path):
+    catalog = existing_catalog(fdp)
+    config, csv_file = _xds_example_with_identifiers(tmp_path)
+    args = _xds_args(config, csv_file) + FDP_ARGS + ["-c", str(catalog)]
+    run(isolated_cli_runner, args)
+    get_record = fdp.get
+
+    def state_unreachable(url, headers, timeout):
+        if url.endswith("/meta"):
+            raise requests.ConnectionError("timeout")
+        return get_record(url, headers, timeout)
+
+    report = tmp_path / "report.csv"
+    with patch.object(fdp, "get", side_effect=state_unreachable):
+        result = isolated_cli_runner.invoke(cli_click, [*args, "--report", str(report)], catch_exceptions=False)
+
+    assert result.exit_code == 1
+    rows = _read_report(report)
+    assert len(rows) == 4
+    for row in rows:
+        assert row["status"] == "updated"
+        assert row["fdp_uri"]
+        assert row["error"].startswith("may not be published: ")
+
+
+def test_report_lists_created_datasets_that_are_not_published(fdp, isolated_cli_runner, tmp_path):
+    catalog = existing_catalog(fdp)
+    fdp.publish_fails = True
+    report = tmp_path / "report.csv"
+
+    result = isolated_cli_runner.invoke(
+        cli_click,
+        _xds_args() + FDP_ARGS + ["-c", str(catalog), "--identifier-from-fdp", "--report", str(report)],
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 1
+    rows = _read_report(report)
+    assert len(rows) == 5
+    for row in rows:
+        assert row["status"] == "created"
+        assert row["identifier"] == row["fdp_uri"]
+        assert fdp.states[URIRef(row["fdp_uri"])] == "DRAFT"
+        assert row["error"] == "not published: FDP not reachable"
+
+
+def test_report_names_the_distributions_that_failed(fdp, default_ega_dataset, isolated_cli_runner, tmp_path):
+    create_record = fdp.post_serialized
+
+    def refuse_distributions(resource_type, metadata):
+        if resource_type == "distribution":
+            raise ValueError("400 Bad Request")
+        return create_record(resource_type, metadata)
+
+    report = tmp_path / "report.csv"
+    with patch.object(fdp, "post_serialized", side_effect=refuse_distributions):
+        result = invoke(isolated_cli_runner, ega_args() + FDP_ARGS + ["--report", str(report)], [default_ega_dataset])
+
+    assert result.exit_code == 1
+    (row,) = _read_report(report)
+    assert row["status"] == "created"
+    assert row["fdp_uri"]
+    assert row["error"].startswith("distribution http://publications.europa.eu/resource/authority/file-type/")
+    assert "not pushed: 400 Bad Request" in row["error"]
+
+
+def test_xnat_report_lists_its_dataset(fdp, isolated_cli_runner, tmp_path):
+    report = tmp_path / "report.csv"
+    args = ["-c", str(EXAMPLES / "xnat" / "example-config.toml"), "xnat", "--server", "https://xnat.example.com"]
+
+    xnat_server = patch("xnat.connect", return_value=MagicMock())
+    xnat_projects = patch("img2catalog.cli_app.XNATInput.get_metadata", return_value=xnat_metadata())
+    with xnat_server, xnat_projects:
+        run(isolated_cli_runner, [*args, "map-xnat-hriv2", *FDP_ARGS, "--report", str(report)])
+
+    (row,) = _read_report(report)
+    assert row["title"] == "Basic test project to test the img2catalog"
+    assert row["source_identifier"] == "https://xnat.example.com/data/archive/projects/test_img2catalog"
+    assert row["identifier"] == row["source_identifier"]
+    assert row["status"] == "created"
+    assert URIRef(row["fdp_uri"]) in fdp.of_type("dataset")
+
+
+def test_report_that_cannot_be_written_does_not_hide_the_error_of_the_push(fdp, isolated_cli_runner, tmp_path, caplog):
+    report = tmp_path / "report.csv"
+
+    with patch("img2catalog.cli_app.write_report", side_effect=OSError("No space left on device")):
+        result = isolated_cli_runner.invoke(cli_click, _xds_args() + FDP_ARGS + ["--report", str(report)])
+
+    assert result.exit_code == 1
+    assert "No catalog URI set to push to" in result.output
+    assert "Could not write the report file" in caplog.text
+    assert "No space left on device" in caplog.text
+
+
+def test_report_that_cannot_be_written_after_a_push_is_an_error(fdp, isolated_cli_runner, tmp_path):
+    catalog = existing_catalog(fdp)
+    report = tmp_path / "report.csv"
+
+    with patch("img2catalog.cli_app.write_report", side_effect=OSError("No space left on device")):
+        result = isolated_cli_runner.invoke(
+            cli_click, _xds_args() + FDP_ARGS + ["-c", str(catalog), "--report", str(report)]
+        )
+
+    assert result.exit_code == 1
+    assert "Could not write the report file" in result.output
+    assert "No space left on device" in result.output
+    assert len(fdp.of_type("dataset")) == 5
 
 
 def test_ega_report_lists_its_datasets(fdp, default_ega_dataset, isolated_cli_runner, tmp_path):

@@ -306,7 +306,8 @@ def output_rdf(ctx: click.Context, output: click.Path, format: str):
     help=(
         "Write a CSV file to this path with one row per dataset: its title, source_identifier (the identifier it was "
         "pushed with), identifier (the identifier it has in the FDP), status (created, updated, failed or "
-        "identifier-not-set) and fdp_uri. The file must not exist yet. It is also written when datasets fail to push."
+        "identifier-not-set), fdp_uri and error. The file must not exist yet. It is also written when datasets fail "
+        "to push."
     ),
 )
 @mapping_xnat_healthriv2.command(name="fdp")
@@ -327,11 +328,6 @@ def output_fdp(
     """Push metadata to a FAIR Data Point (FDP): the Catalog, Datasets and Distributions."""
     config = ctx.obj["config"]
     mapped_objects = ctx.obj["mapped_objects"]
-
-    if report is not None and report.exists():
-        # Checked before anything is pushed, so an earlier report (e.g. one with identifiers still to be written back
-        # to the source) is never replaced
-        raise click.ClickException(f"The report file {report} already exists; give another path or remove it first")
 
     if identifier_from_fdp and "identifier" in (config.get("xds", {}).get("column_mapping") or {}).values():
         logger.warning(
@@ -362,10 +358,15 @@ def output_fdp(
 
 
 def _push_with_report(fdp_output: FDPOutput, mapped_objects: Dict, report: Path) -> None:
-    """Push to the FDP and write the report of the push, also when the push fails."""
+    """Push to the FDP and write the report of the push, also when the push fails.
+
+    When the push failed and the report cannot be written either, the error of the push is raised and the error of the
+    report is logged, so the error of the push is not hidden.
+    """
     try:
-        # Created before pushing (and never overwriting a file), so a path that cannot be written stops the run before
-        # anything is pushed
+        # Created before pushing, and never overwriting a file: an earlier report (e.g. one with identifiers still to
+        # be written back to the source) is kept, and a path that cannot be written stops the run before anything is
+        # pushed
         report_file = open_new_report(report)
     except FileExistsError as e:
         raise click.ClickException(
@@ -374,12 +375,24 @@ def _push_with_report(fdp_output: FDPOutput, mapped_objects: Dict, report: Path)
     except OSError as e:
         raise click.ClickException(f"Cannot write the report file {report}: {e}") from e
 
-    with report_file:
+    try:
+        fdp_output.push_to_fdp(mapped_objects)
+    except BaseException:
         try:
-            fdp_output.push_to_fdp(mapped_objects)
-        finally:
-            write_report(fdp_output.report, report_file)
-            logger.info("Wrote the report of %d dataset(s) to %s", len(fdp_output.report), report)
+            _write_report(fdp_output, report_file, report)
+        except Exception as report_error:  # logged, so the error of the push is raised
+            logger.error("Could not write the report file %s: %s", report, report_error)
+        raise
+    try:
+        _write_report(fdp_output, report_file, report)
+    except OSError as e:
+        raise click.ClickException(f"Could not write the report file {report}: {e}") from e
+
+
+def _write_report(fdp_output: FDPOutput, report_file, report: Path) -> None:
+    with report_file:
+        write_report(fdp_output.report, report_file)
+    logger.info("Wrote the report of %d dataset(s) to %s", len(fdp_output.report), report)
 
 
 @click.group(name="xnat-project")

@@ -46,6 +46,12 @@ class FakeFDP:
             self.records[parent].add((parent, PARENT_LINKS[record_type], uri))
 
     def create_and_publish(self, resource_type, metadata):
+        """fairclient: post_serialized, then publish_record"""
+        fdp_uri = URIRef(self.post_serialized(resource_type, metadata).headers["Location"])
+        self.publish_record(fdp_uri)
+        return fdp_uri
+
+    def post_serialized(self, resource_type, metadata):
         number = len(self.of_type(resource_type)) + 1
         fdp_uri = URIRef(f"{FDP_URL}/{resource_type}/{number}")
         stored = Graph() + metadata
@@ -55,8 +61,8 @@ class FakeFDP:
         self.record_types[fdp_uri] = resource_type
         self.states[fdp_uri] = "DRAFT"
         self._link_parent(fdp_uri)
-        self.publish_record(fdp_uri)
-        return fdp_uri
+        # The FDP answers 201 Created with the URI of the new record
+        return Mock(headers={"Location": str(fdp_uri)})
 
     def update_serialized(self, resource_uri, metadata):
         resource_uri = URIRef(resource_uri)
