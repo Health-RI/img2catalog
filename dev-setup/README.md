@@ -30,5 +30,10 @@ docker compose -f dev-setup/fdp/compose.yml down -v # stop and remove all data
 By default this pushes `examples/xds/input_example.csv` with `examples/xds/example_config.toml`; set `XDS_INPUT` and
 `XDS_CONFIG` to use others. Arguments after the version go to the `fdp` command. Reruns update the datasets.
 
+Each run writes a report of the pushed datasets with `--report`, with their title, source identifier, identifier in the
+FDP, status, URL and error, to `dev-setup/.state/report-<version>-<date and time>-<process id>.csv`. Set `XDS_REPORT`
+to write it elsewhere; the file must not exist yet. Relative paths in `XDS_INPUT`, `XDS_CONFIG` and `XDS_REPORT` are
+relative to the directory you run the script from. See the README of the repository for the columns.
+
 The schema tool exits 0 even when it fails; if the FDP has no Health-RI schemas, check
 `docker compose -f dev-setup/fdp/compose.yml logs schema-tool-v203`.

@@ -1,5 +1,8 @@
 import logging
+import signal
+import threading
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -48,7 +51,7 @@ from img2catalog.mappings.xds import (
     map_xds_to_healthri_dcat_dataset,
 )
 from img2catalog.mappings.xnat import map_xnat_to_healthriv2
-from img2catalog.outputs.fdp import FDPError, FDPOutput
+from img2catalog.outputs.fdp import FDPError, FDPOutput, open_new_report, write_report
 from img2catalog.outputs.rdf import RDFOutput
 
 logger = logging.getLogger(__name__)
@@ -299,6 +302,19 @@ def output_rdf(ctx: click.Context, output: click.Path, format: str):
         "FDP and are updated are left as they are."
     ),
 )
+@click.option(
+    "--report",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=None,
+    callback=lambda _ctx, _param, value: check_report_path(value),
+    metavar="PATH",
+    help=(
+        "Write a CSV file to this path with one row per dataset: its title, source_identifier (the identifier it was "
+        "pushed with), identifier (the identifier it has in the FDP), status (created, updated, failed or "
+        "identifier-not-set), fdp_uri and error. The path is required, its folder must exist and the file must not "
+        "exist yet. It is also written when datasets fail to push."
+    ),
+)
 @mapping_xnat_healthriv2.command(name="fdp")
 @click.pass_context
 def output_fdp(
@@ -312,6 +328,7 @@ def output_fdp(
     sparql_username: str,
     sparql_password: str,
     identifier_from_fdp: bool,
+    report: Optional[Path],
 ):
     """Push metadata to a FAIR Data Point (FDP): the Catalog, Datasets and Distributions."""
     config = ctx.obj["config"]
@@ -336,10 +353,131 @@ def output_fdp(
             sparql_password=sparql_password,
             identifier_from_fdp=identifier_from_fdp,
         )
-        fdp_output.push_to_fdp(mapped_objects)
+        if report is None:
+            fdp_output.push_to_fdp(mapped_objects)
+        else:
+            _push_with_report(fdp_output, mapped_objects, report)
     except FDPError as e:
         # Exit with an error, so that scripts and schedulers notice that the FDP is not up to date
         raise click.ClickException(str(e)) from e
+
+
+# How click names the --report option in its error messages
+REPORT_OPTION_HINT = "'--report'"
+
+
+def check_report_path(report: Optional[Path]) -> Optional[Path]:
+    """Check the path given with --report before anything is pushed (or the FDP is logged in to).
+
+    The path is required: click takes the word after --report as its value even when it is another option, so e.g.
+    `--report --identifier-from-fdp` would otherwise write the report to a file named "--identifier-from-fdp" and
+    leave the identifiers as they are.
+    """
+    if report is None:
+        return None
+    text = str(report)
+    if not text.strip() or text.startswith("-"):
+        raise click.BadParameter(
+            f"needs the path of the report file, not {text!r} (e.g. --report report.csv)", param_hint=REPORT_OPTION_HINT
+        )
+    if report.exists():
+        raise click.BadParameter(
+            f"the report file {report} already exists (e.g. from an earlier run, possibly one that was stopped); give "
+            "another path, or remove it first if it is no longer needed",
+            param_hint=REPORT_OPTION_HINT,
+        )
+    folder = report.parent
+    if not folder.is_dir():
+        raise click.BadParameter(
+            f"the folder {folder} of the report file does not exist", param_hint=REPORT_OPTION_HINT
+        )
+    return report
+
+
+def _push_with_report(fdp_output: FDPOutput, mapped_objects: Dict, report: Path) -> None:
+    """Push to the FDP and write the report of the push, also when the push fails.
+
+    When the push failed and the report cannot be written either, the error of the push is raised and the error of the
+    report is logged, so the error of the push is not hidden.
+    """
+    try:
+        # Created before pushing, and never overwriting a file: an earlier report (e.g. one with identifiers still to
+        # be written back to the source) is kept, and a path that cannot be written stops the run before anything is
+        # pushed
+        report_file = open_new_report(report)
+    except FileExistsError as e:
+        raise click.ClickException(
+            f"The report file {report} already exists (e.g. from an earlier run, possibly one that was stopped); give "
+            "another path, or remove it first if it is no longer needed"
+        ) from e
+    except OSError as e:
+        raise click.ClickException(f"Cannot write the report file {report}: {e}") from e
+
+    sigterm = _SigtermState()
+    try:
+        with _stop_on_sigterm(sigterm):
+            fdp_output.push_to_fdp(mapped_objects)
+    except BaseException as e:
+        try:
+            _write_report(fdp_output, report_file, report)
+        except Exception:  # logged, so the error of the push is raised
+            logger.exception("The report could not be written")
+        if sigterm.received:
+            raise click.ClickException(
+                "Stopped by SIGTERM: the push was stopped, and the report lists how far it got"
+            ) from e
+        raise
+    try:
+        _write_report(fdp_output, report_file, report)
+    except OSError as e:
+        raise click.ClickException(str(e)) from e
+
+
+class _SigtermState:
+    """Whether the process got SIGTERM (e.g. from a scheduler or container stop) while pushing."""
+
+    received = False
+
+
+@contextmanager
+def _stop_on_sigterm(state: _SigtermState):
+    """Stop the push on SIGTERM like on Ctrl-C (KeyboardInterrupt), so the report is still written.
+
+    By default SIGTERM ends the process at once, which would leave an empty report file. A KeyboardInterrupt is not an
+    Exception, so the push stops instead of going on with the next record. SIGKILL cannot be handled.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        # Signal handlers can only be set from the main thread
+        yield
+        return
+
+    def terminate(signum, frame):
+        state.received = True
+        raise KeyboardInterrupt("Stopped by SIGTERM")
+
+    previous = signal.signal(signal.SIGTERM, terminate)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
+def _write_report(fdp_output: FDPOutput, report_file, report: Path) -> None:
+    """Write the report to the file that was created for it, and remove the file when that fails.
+
+    A partly written report would otherwise look complete, and keep the next run with the same path from starting.
+    """
+    try:
+        with report_file:
+            write_report(fdp_output.report, report_file)
+    except Exception as e:
+        try:
+            report.unlink()
+            removed = " (the partly written file is removed)"
+        except OSError:
+            removed = ""
+        raise OSError(f"Could not write the report file {report}{removed}: {e}") from e
+    logger.info("Wrote the report of %d dataset(s) to %s", len(fdp_output.report), report)
 
 
 @click.group(name="xnat-project")

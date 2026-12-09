@@ -1,6 +1,10 @@
+import csv
 import json
 import logging
-from typing import Dict, List, Optional, Set, Tuple, Union
+from collections import Counter
+from dataclasses import astuple, dataclass, field, fields, replace
+from pathlib import Path
+from typing import Dict, Iterable, List, Optional, Set, Tuple, Union
 from urllib.parse import urlsplit
 
 from fairclient.fdpclient import FDPClient
@@ -101,9 +105,130 @@ def get_identifier_value(identifier: Union[str, LiteralField, None]) -> Optional
     return identifier
 
 
+# Language of the title that is shown in the report, when a Dataset has titles in more than one language
+REPORT_TITLE_LANGUAGE = "en"
+
+
+def get_title_value(title) -> str:
+    """Return the text of a Dataset title, which mappings set as text or (a list of) LiteralFields.
+
+    With titles in more than one language, the English one is used, else the first.
+    """
+    if isinstance(title, (list, tuple)):
+        titles = [t for t in title if t is not None]
+        english = [t for t in titles if getattr(t, "language", None) == REPORT_TITLE_LANGUAGE]
+        title = (english or titles or [None])[0]
+    if isinstance(title, LiteralField):
+        title = title.value
+    return "" if title is None else str(title)
+
+
+# A cell starting with one of these is read as a formula by spreadsheet programs such as Excel
+FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def escape_formula(text: str) -> str:
+    """Keep spreadsheet programs from reading a cell as a formula, by starting it with a quote.
+
+    Used for the title and the error: identifiers and URLs are written exactly as they are, so they can be written back
+    to the source.
+    """
+    return f"'{text}" if text.startswith(FORMULA_PREFIXES) else text
+
+
+def describe_error(error: BaseException) -> str:
+    """The message of an error for the report, or its type when it has no message (e.g. KeyboardInterrupt)."""
+    return str(error) or type(error).__name__
+
+
+# Status of a Dataset in the report of a push
+STATUS_CREATED = "created"
+STATUS_UPDATED = "updated"
+STATUS_FAILED = "failed"
+# The Dataset was created, but its identifier could not be set to its URL in the FDP, so it kept its source identifier
+STATUS_IDENTIFIER_NOT_SET = "identifier-not-set"
+
+
+@dataclass
+class DatasetReportRow:
+    """What a push did with one Dataset: one row of the report written with --report."""
+
+    title: str
+    source_identifier: str
+    identifier: str
+    status: str
+    fdp_uri: str
+    # What went wrong for the Dataset, also when it was created or updated (e.g. it was not published, or one of its
+    # Distributions could not be pushed); empty when nothing went wrong
+    error: str = ""
+
+    def add_error(self, message: str) -> None:
+        self.error = f"{self.error}; {message}" if self.error else message
+
+
+def write_report(rows: Iterable[DatasetReportRow], report_file) -> None:
+    """Write the report of a push as CSV to an open text file.
+
+    The file should be opened with encoding utf-8-sig (UTF-8 with a BOM, so Excel shows accented characters
+    correctly) and newline="" (so the csv module controls the line endings).
+    """
+    writer = csv.writer(report_file)
+    writer.writerow([column.name for column in fields(DatasetReportRow)])
+    for row in rows:
+        writer.writerow(astuple(replace(row, title=escape_formula(row.title), error=escape_formula(row.error))))
+
+
+def open_new_report(path: Union[str, Path]):
+    """Open a new report file for writing; an existing file is never overwritten (FileExistsError)."""
+    return Path(path).open("x", encoding="utf-8-sig", newline="")
+
+
+def warn_about_duplicate_dataset_uris(datasets: List[Dict]) -> None:
+    """Warn when Datasets share a URI in the mapping, as their Distributions then all go into the last of them."""
+    duplicates = sorted({str(uri) for uri, count in Counter(d["uri"] for d in datasets).items() if count > 1})
+    if duplicates:
+        logger.warning(
+            "More than one Dataset has the URI %s in the mapping; their Distributions are pushed into the last one",
+            ", ".join(duplicates),
+        )
+
+
 def _sparql_string(value: str) -> str:
     """Quote a text as a SPARQL string literal."""
     return json.dumps(value, ensure_ascii=False)
+
+
+@dataclass
+class _CatalogPush:
+    """How far the push of the mapped Catalog got, for reporting errors."""
+
+    title: str = ""
+    # The URI of the catalog in the FDP: given, found by its title, or None when it is to be created
+    fdp_uri: Union[str, URIRef, None] = None
+
+
+@dataclass
+class _DatasetPush:
+    """How far the push of one Dataset got, for its row in the report."""
+
+    identifier: Optional[str] = None
+    # The URI of the existing record that is updated (None when it is created)
+    fdp_uri: Optional[str] = None
+    created: Optional[bool] = None
+    # Whether the record was being written to the FDP
+    writing: bool = False
+    record_uri: Optional[URIRef] = None
+    status: str = STATUS_FAILED
+    report_identifier: Optional[str] = None
+    errors: List[str] = field(default_factory=list)
+    # The URI of the record as soon as the FDP created or updated it, also when the push stops before push_record
+    # returns (e.g. an interrupt while publishing it)
+    pushed: List[URIRef] = field(default_factory=list)
+
+    def done(self) -> None:
+        """The FDP holds the Dataset, with the identifier it was pushed with."""
+        self.status = STATUS_CREATED if self.created else STATUS_UPDATED
+        self.report_identifier = self.identifier
 
 
 class FDPOutput:
@@ -158,6 +283,12 @@ class FDPOutput:
         self.identifier_from_fdp = identifier_from_fdp
         # The records that could not be pushed, which make the push fail after all records were tried
         self.failures: List[str] = []
+        # One row per Dataset of the push, in the order of the input, for the report written with --report
+        self.report: List[DatasetReportRow] = []
+        # The rows of the Datasets pushed so far, by their URI in the mapping, to add the errors of their Distributions
+        self._report_rows: Dict[URIRef, DatasetReportRow] = {}
+        # The row of the Dataset that push_dataset pushed last
+        self._last_report_row: Optional[DatasetReportRow] = None
         self._fdp_origins: Optional[Set[Tuple[str, str]]] = None
         self.fdpclient = FDPClient(self.fdp, fdp_username, fdp_password)
         self.sparqlclient = None
@@ -199,32 +330,85 @@ class FDPOutput:
 
         """
         self.failures = []
+        self.report = []
+        self._report_rows = {}
         if not self.sparqlclient:
             logger.warning(
                 "No SPARQL endpoint set: existing records in the FDP cannot be found, so every push adds them again"
             )
 
-        catalog_uri = self.push_catalog(input_obj.get("catalog") or [], input_obj["dataset"])
+        datasets = input_obj.get("dataset") or []
+        warn_about_duplicate_dataset_uris(datasets)
+        # The row of each Dataset by its position in the input, so Datasets with the same URI each get their own row
+        rows: Dict[int, DatasetReportRow] = {}
+        not_pushed = "not pushed, as the push stopped before it"
+        try:
+            catalog_errors: List[str] = []
+            try:
+                catalog_uri = self.push_catalog(input_obj.get("catalog") or [], datasets, catalog_errors)
+            except FDPError as e:
+                not_pushed = f"not pushed, as there is no catalog to push it into: {e}"
+                raise
+            fdp_datasets = self._push_datasets(datasets, catalog_uri, catalog_errors, rows)
+            self._push_distributions(input_obj.get("distribution") or [], fdp_datasets)
+        finally:
+            self._complete_report(datasets, rows, not_pushed)
 
+        if self.failures:
+            raise FDPPushError(
+                f"{len(self.failures)} record(s) could not be pushed to the FDP: {'; '.join(self.failures)}"
+            )
+
+    def _push_datasets(
+        self, datasets: List[Dict], catalog_uri: URIRef, catalog_errors: List[str], rows: Dict[int, DatasetReportRow]
+    ) -> Dict[URIRef, URIRef]:
+        """Push the Datasets into the catalog, keep their rows by position, and return their URIs in the FDP."""
         fdp_datasets = {}
-        for dataset in input_obj["dataset"]:
-            fdp_uri = self.push_dataset(dataset, catalog_uri)
+        for index, dataset in enumerate(datasets):
+            self._last_report_row = None
+            try:
+                fdp_uri = self.push_dataset(dataset, catalog_uri)
+            finally:
+                self._keep_dataset_row(index, rows, catalog_uri, catalog_errors)
             if fdp_uri is not None:
                 fdp_datasets[dataset["uri"]] = fdp_uri
+        return fdp_datasets
 
-        for distribution in input_obj.get("distribution") or []:
+    def _keep_dataset_row(
+        self, index: int, rows: Dict[int, DatasetReportRow], catalog_uri: URIRef, catalog_errors: List[str]
+    ) -> None:
+        """Keep the row of the Dataset that was just pushed, with what went wrong with its catalog."""
+        row = self._last_report_row
+        if row is None:
+            return
+        rows[index] = row
+        # What went wrong with the catalog the Dataset is in, e.g. it is a draft that is not shown
+        for error in catalog_errors:
+            row.add_error(f"catalog {catalog_uri}: {error}")
+
+    def _push_distributions(self, distributions: List[Dict], fdp_datasets: Dict[URIRef, URIRef]) -> None:
+        """Push the Distributions into their Datasets in the FDP; those of Datasets that were not pushed are skipped."""
+        for distribution in distributions:
             dataset_uri = fdp_datasets.get(distribution["dataset_uri"])
             if dataset_uri is None:
                 logger.warning(
                     "Skipping Distribution %s, as its Dataset was not pushed to the FDP", distribution["uri"]
                 )
                 continue
-            self.push_distribution(distribution, dataset_uri)
+            self.push_distribution(distribution, dataset_uri, self._report_rows.get(distribution["dataset_uri"]))
 
-        if self.failures:
-            raise FDPPushError(
-                f"{len(self.failures)} record(s) could not be pushed to the FDP: {'; '.join(self.failures)}"
-            )
+    def _complete_report(self, datasets: List[Dict], rows: Dict[int, DatasetReportRow], not_pushed: str) -> None:
+        """Make the report: one row per Dataset, in the order of the input.
+
+        Also when the push stopped early (e.g. no catalog, an unexpected error or an interrupt): the Datasets it did not
+        get to are listed as failed, with not_pushed as their error.
+        """
+        for index, dataset in enumerate(datasets):
+            row = rows.get(index)
+            if row is None:
+                row = self._report_row(dataset, STATUS_FAILED)
+                row.add_error(not_pushed)
+            self.report.append(row)
 
     def _origin(self, uri: Union[str, URIRef]) -> Tuple[str, str]:
         parts = urlsplit(str(uri))
@@ -255,14 +439,43 @@ class FDPOutput:
         """Remember that a record could not be pushed, so the push is reported as failed after all records are tried."""
         self.failures.append(message)
 
-    def push_catalog(self, catalogs: List[Dict], datasets: Optional[List[Dict]] = None) -> URIRef:
+    def push_catalog(
+        self, catalogs: List[Dict], datasets: Optional[List[Dict]] = None, errors: Optional[List[str]] = None
+    ) -> URIRef:
         """Push the mapped Catalog, and return the URI of the catalog in the FDP to push the Datasets to.
 
         An existing catalog, given with its URI or found by the title of the mapped Catalog, is only updated with the
         mapped Catalog when update_catalog is set, so the metadata of a catalog maintained otherwise is not replaced.
         When no catalog is given or found, the mapped Catalog is created. It is not created when the Datasets to push
         are already in another catalog of the FDP (see refuse_new_catalog_for_existing_datasets).
+
+        What went wrong with a catalog that the Datasets are still pushed into (it could not be updated or published)
+        is added to errors.
         """
+        given = self._catalog_without_mapping(catalogs)
+        if given is not None:
+            return given
+
+        push = _CatalogPush(fdp_uri=self.catalog_uri)
+        try:
+            return self._push_mapped_catalog(catalogs[0], push, datasets or [], errors)
+        except FDPSPARQLAuthError:
+            raise
+        except Exception as e:
+            if not push.fdp_uri:
+                raise FDPCatalogError(
+                    f"Could not push catalog {push.title!r} to the FDP, so no records are pushed: {e}"
+                ) from e
+            # The catalog exists, so the datasets can still be pushed into it, but its metadata is not up to date
+            logger.warning("Error updating catalog %s in the FDP, pushing the datasets into it: %s", push.fdp_uri, e)
+            self._fail(f"catalog {push.fdp_uri}: {e}")
+            if errors is not None:
+                errors.append(f"not updated: {describe_error(e)}")
+            return URIRef(push.fdp_uri)
+
+    def _catalog_without_mapping(self, catalogs: List[Dict]) -> Optional[URIRef]:
+        """Return the catalog to push into when the mapped Catalog is not pushed: the mapping has none, or a catalog is
+        given and not to be updated. Returns None when the mapped Catalog is pushed."""
         if not catalogs:
             if not self.catalog_uri:
                 raise FDPCatalogError(
@@ -282,74 +495,154 @@ class FDPOutput:
             )
         if len(catalogs) > 1:
             logger.warning("Only the first of %d Catalogs is pushed to the FDP", len(catalogs))
+        return None
 
-        catalog = catalogs[0]
+    def _push_mapped_catalog(
+        self, catalog: Dict, push: "_CatalogPush", datasets: List[Dict], errors: Optional[List[str]]
+    ) -> URIRef:
+        """Push the mapped Catalog, updating the existing catalog push.fdp_uri or the one found by its title.
+
+        push keeps the title and the URI of the catalog in the FDP as soon as they are known, for reporting errors.
+        """
         graph = catalog["model_object"].to_graph(catalog["uri"])
         # The FDP links the Catalog to the Datasets pushed into it
         graph.remove((catalog["uri"], DCAT.dataset, None))
-
-        title = str(next(iter(graph.objects(catalog["uri"], DCTERMS.title)), ""))
-        fdp_uri = self.catalog_uri
-        try:
-            root = self.get_fdp_root()
-            graph.add((catalog["uri"], DCTERMS.isPartOf, root))
-            if not fdp_uri:
-                found = self.find_catalog(title, root)
-                fdp_uri = self.check_fdp_record_uri(found) if found else None
-                if fdp_uri and not self.update_catalog:
-                    logger.info(
-                        "Pushing into catalog %s found by its title %r, without updating it with the mapped Catalog "
-                        "(use --update-catalog for that)",
-                        fdp_uri,
-                        title,
-                    )
-                    return URIRef(fdp_uri)
-            if not fdp_uri:
-                self.refuse_new_catalog_for_existing_datasets(title, root, datasets or [])
-            return self.push_record("catalog", graph, catalog["uri"], fdp_uri)
-        except FDPSPARQLAuthError:
-            raise
-        except Exception as e:
-            if not fdp_uri:
-                raise FDPCatalogError(
-                    f"Could not push catalog {title!r} to the FDP, so no records are pushed: {e}"
-                ) from e
-            # The catalog exists, so the datasets can still be pushed into it, but its metadata is not up to date
-            logger.warning("Error updating catalog %s in the FDP, pushing the datasets into it: %s", fdp_uri, e)
-            self._fail(f"catalog {fdp_uri}: {e}")
-            return URIRef(fdp_uri)
+        push.title = str(next(iter(graph.objects(catalog["uri"], DCTERMS.title)), ""))
+        root = self.get_fdp_root()
+        graph.add((catalog["uri"], DCTERMS.isPartOf, root))
+        if not push.fdp_uri:
+            found = self.find_catalog(push.title, root)
+            push.fdp_uri = self.check_fdp_record_uri(found) if found else None
+            if push.fdp_uri and not self.update_catalog:
+                logger.info(
+                    "Pushing into catalog %s found by its title %r, without updating it with the mapped Catalog "
+                    "(use --update-catalog for that)",
+                    push.fdp_uri,
+                    push.title,
+                )
+                return URIRef(push.fdp_uri)
+        if not push.fdp_uri:
+            self.refuse_new_catalog_for_existing_datasets(push.title, root, datasets)
+        return self.push_record("catalog", graph, catalog["uri"], push.fdp_uri, errors)
 
     def push_dataset(self, dataset: Dict, catalog_uri: URIRef) -> Optional[URIRef]:
-        """Push a Dataset into the catalog in the FDP, and return its URI in the FDP (None when it failed)."""
+        """Push a Dataset into the catalog in the FDP, and return its URI in the FDP (None when it failed).
+
+        What happened to the Dataset is added to the report of the push.
+        """
+        push = _DatasetPush()
+        try:
+            self._push_dataset(dataset, catalog_uri, push)
+            return push.record_uri
+        except Exception as e:
+            self._dataset_push_failed(push, e, catalog_uri)
+            return push.record_uri or (push.pushed[0] if push.pushed else None)
+        except BaseException as e:
+            # E.g. an interrupt: the report is still written, and says where the push of this Dataset stopped
+            push.errors.append(f"push stopped: {describe_error(e)}")
+            raise
+        finally:
+            self._keep_report_row(dataset, push)
+
+    def _push_dataset(self, dataset: Dict, catalog_uri: URIRef, push: "_DatasetPush") -> None:
+        """Push a Dataset into the catalog in the FDP, keeping in push how far it got."""
+        push.identifier = get_identifier_value(dataset["model_object"].identifier)
         graph = dataset["model_object"].to_graph(dataset["uri"])
         # This is FDP specific: Dataset points back to the Catalog
         graph.add((dataset["uri"], DCTERMS.isPartOf, catalog_uri))
         remove_internal_distribution_links(graph, dataset["uri"])
-        identifier = get_identifier_value(dataset["model_object"].identifier)
         logger.debug("Going to push %s to FDP", dataset["model_object"].title)
-        try:
-            fdp_uri = None
-            if self.sparqlclient and identifier:
-                found = self.find_dataset_uri(escape_sparql_string(identifier), catalog_uri)
-                fdp_uri = self.check_fdp_record_uri(found) if found else None
-            created = not fdp_uri
-            # The record is created with this graph, so the graph is kept as it is for setting the identifier
-            sent = Graph() + graph if created and self.identifier_from_fdp else None
-            record_uri = self.push_record("dataset", graph, dataset["uri"], fdp_uri)
-            if sent is not None:
-                self.apply_identifier_from_fdp(sent, dataset["uri"], record_uri)
-            return record_uri
-        except Exception as e:
-            hint = (
-                ". Remove the duplicate datasets with this identifier from the FDP catalog to update it again"
-                if is_duplicate_dataset_error(e)
-                else ""
-            )
-            logger.warning("Error pushing dataset %s to FDP: %s%s", identifier, e, hint)
-            self._fail(f"dataset {identifier}: {e}")
-        return None
+        if self.sparqlclient and push.identifier:
+            found = self.find_dataset_uri(escape_sparql_string(push.identifier), catalog_uri)
+            push.fdp_uri = self.check_fdp_record_uri(found) if found else None
+        push.created = not push.fdp_uri
+        # The record is created with this graph, so the graph is kept as it is for setting the identifier
+        sent = Graph() + graph if push.created and self.identifier_from_fdp else None
+        push.writing = True
+        push.record_uri = self.push_record("dataset", graph, dataset["uri"], push.fdp_uri, push.errors, push.pushed)
+        # The Dataset is in the FDP now, with the identifier it was pushed with
+        push.done()
+        if sent is None:
+            return
+        set_error = self.apply_identifier_from_fdp(sent, dataset["uri"], push.record_uri)
+        if set_error is None:
+            push.report_identifier = str(push.record_uri)
+        else:
+            push.status = STATUS_IDENTIFIER_NOT_SET
+            push.errors.append(f"identifier not set to its URL: {set_error}")
 
-    def apply_identifier_from_fdp(self, graph: Graph, subject: URIRef, record_uri: URIRef) -> None:
+    def _keep_report_row(self, dataset: Dict, push: "_DatasetPush") -> None:
+        """Make the row of a Dataset in the report from how far its push got."""
+        if push.pushed and push.status == STATUS_FAILED:
+            # The FDP holds the Dataset, with the identifier it was pushed with, though the push did not finish
+            push.record_uri = push.pushed[0]
+            push.done()
+        row = self._report_row(dataset, push.status, push.record_uri, push.report_identifier)
+        for error in push.errors:
+            row.add_error(error)
+        if push.status == STATUS_FAILED and not row.error:
+            row.add_error("not pushed")
+        self._report_rows[dataset["uri"]] = row
+        self._last_report_row = row
+
+    def _dataset_push_failed(self, push: "_DatasetPush", error: Exception, catalog_uri: URIRef) -> None:
+        """Report that pushing a Dataset failed, with its URI when the FDP holds it after all."""
+        hint = (
+            ". Remove the duplicate datasets with this identifier from the FDP catalog to update it again"
+            if is_duplicate_dataset_error(error)
+            else ""
+        )
+        logger.warning("Error pushing dataset %s to FDP: %s%s", push.identifier, error, hint)
+        self._fail(f"dataset {push.identifier}: {error}")
+        push.errors.append(describe_error(error))
+        if push.writing and not push.pushed:
+            # The FDP may have done the write, but its answer was lost (e.g. a timeout), so look the Dataset up
+            found = push.fdp_uri or self._find_after_failed_write(push.identifier, catalog_uri)
+            if found:
+                push.record_uri = URIRef(found)
+                push.report_identifier = push.identifier
+                push.errors.append(
+                    f"the FDP holds a dataset with this identifier at {found}, so the push may have been done in part; "
+                    "a rerun updates it"
+                )
+
+    def _find_after_failed_write(self, identifier: Optional[str], catalog_uri: URIRef) -> Optional[str]:
+        """Find a Dataset in the FDP after writing it failed, which may still have been done; None when not found."""
+        if not self.sparqlclient or not identifier:
+            return None
+        try:
+            found = self.find_dataset_uri(escape_sparql_string(identifier), catalog_uri)
+            return self.check_fdp_record_uri(found) if found else None
+        except Exception as e:
+            logger.debug("Could not look up dataset %s after a failed push: %s", identifier, e)
+            return None
+
+    def _report_row(
+        self,
+        dataset: Dict,
+        status: str,
+        fdp_uri: Optional[URIRef] = None,
+        identifier: Optional[str] = None,
+    ) -> DatasetReportRow:
+        """Make the row of a Dataset in the report of the push.
+
+        identifier is the identifier the Dataset has in the FDP after the push. It is left empty when the push failed,
+        as then it is not known what the FDP holds.
+        """
+        model_object = dataset.get("model_object")
+        try:
+            source_identifier = get_identifier_value(getattr(model_object, "identifier", None))
+        except Exception:  # the report lists the Dataset even when its model object is broken
+            source_identifier = None
+        return DatasetReportRow(
+            title=get_title_value(getattr(model_object, "title", None)),
+            source_identifier=source_identifier or "",
+            identifier=identifier or "",
+            status=status,
+            fdp_uri=str(fdp_uri) if fdp_uri else "",
+        )
+
+    def apply_identifier_from_fdp(self, graph: Graph, subject: URIRef, record_uri: URIRef) -> Optional[str]:
         """Set the identifier of a Dataset that was just created to its URI, and report it when that fails.
 
         The FDP gives the record its URI when it creates it, so the identifier that is that URL is set afterwards, by
@@ -357,7 +650,8 @@ class FDPOutput:
         is new, so it has no links to children that the update would remove, and it keeps its state.
 
         The Dataset exists in the FDP, so it is still returned as pushed (its Distributions are pushed into it), but
-        the push is reported as failed when its identifier is not the URI it was asked to be.
+        the push is reported as failed when its identifier is not the URI it was asked to be. Returns None when the
+        identifier was set, else what went wrong.
         """
         try:
             updated = Graph() + graph
@@ -366,12 +660,28 @@ class FDPOutput:
             updated.add((record_uri, DCTERMS.identifier, Literal(str(record_uri))))
             self.fdpclient.update_serialized(record_uri, updated)
             logger.info("Set the identifier of dataset %s to its URL", record_uri)
+            return None
         except Exception as e:
             logger.warning("Created dataset %s, but could not set its identifier to its URL: %s", record_uri, e)
             self._fail(f"dataset {record_uri} was created, but setting its identifier to its URL failed: {e}")
+            return describe_error(e)
 
-    def push_distribution(self, distribution: Dict, dataset_uri: URIRef) -> Optional[URIRef]:
-        """Push a Distribution into its Dataset in the FDP, and return its URI in the FDP (None when it failed)."""
+    def push_distribution(
+        self, distribution: Dict, dataset_uri: URIRef, dataset_row: Optional[DatasetReportRow] = None
+    ) -> Optional[URIRef]:
+        """Push a Distribution into its Dataset in the FDP, and return its URI in the FDP (None when it failed).
+
+        What went wrong is added to the row of its Dataset in the report of the push.
+        """
+        errors: List[str] = []
+        try:
+            return self._push_distribution(distribution, dataset_uri, errors)
+        finally:
+            if dataset_row is not None:
+                for error in errors:
+                    dataset_row.add_error(error)
+
+    def _push_distribution(self, distribution: Dict, dataset_uri: URIRef, errors: List[str]) -> Optional[URIRef]:
         graph = distribution["model_object"].to_graph(distribution["uri"])
         graph.add((distribution["uri"], DCTERMS.isPartOf, dataset_uri))
         file_format = getattr(distribution["model_object"], "format", None)
@@ -385,23 +695,61 @@ class FDPOutput:
                     URIRef(str(compression_format)) if compression_format else None,
                 )
                 fdp_uri = self.check_fdp_record_uri(found) if found else None
-            return self.push_record("distribution", graph, distribution["uri"], fdp_uri)
+            uri = self.push_record("distribution", graph, distribution["uri"], fdp_uri, errors)
+            # push_record names the record type, so the Distribution is named in the row of its Dataset
+            errors[:] = [f"distribution {file_format}: {error}" for error in errors]
+            return uri
         except Exception as e:
             logger.warning("Error pushing distribution %s of dataset %s to FDP: %s", file_format, dataset_uri, e)
             self._fail(f"distribution {file_format} of dataset {dataset_uri}: {e}")
+            errors.append(f"distribution {file_format} not pushed: {describe_error(e)}")
         return None
 
-    def push_record(self, record_type: str, graph: Graph, subject: URIRef, fdp_uri: Union[str, URIRef, None]) -> URIRef:
-        """Create a record in the FDP, or update the existing record with URI fdp_uri, and return its URI."""
+    def push_record(
+        self,
+        record_type: str,
+        graph: Graph,
+        subject: URIRef,
+        fdp_uri: Union[str, URIRef, None],
+        errors: Optional[List[str]] = None,
+        pushed: Optional[List[URIRef]] = None,
+    ) -> URIRef:
+        """Create a record in the FDP, or update the existing record with URI fdp_uri, and return its URI.
+
+        When the record is created or updated but cannot be published, the push is reported as failed and what went
+        wrong is added to errors, but its URI is still returned: the record is in the FDP, so its children can be pushed
+        into it, and a rerun finds and publishes it. The URI is added to pushed as soon as the record is created or
+        updated, so it is known when the push stops before this returns.
+        """
         if not fdp_uri:
-            created = URIRef(self.fdpclient.create_and_publish(record_type, graph))
+            # Created and published in two steps (not with create_and_publish of fairclient), so the URI of a record
+            # that was created but not published is known
+            response = self.fdpclient.post_serialized(resource_type=record_type, metadata=graph)
+            location = response.headers.get("Location")
+            if not location:
+                raise FDPPushError(
+                    f"The FDP did not return the URI of the created {record_type} (no Location header), so it may "
+                    "have been created without its URI being known"
+                )
+            created = URIRef(location)
+            if pushed is not None:
+                pushed.append(created)
             logger.info("Created %s %s in the FDP", record_type, created)
+            try:
+                self.fdpclient.publish_record(created)
+            except Exception as e:
+                logger.warning("Created %s %s, but could not publish it: %s", record_type, created, e)
+                self._fail(f"{record_type} {created} was created, but publishing it failed: {e}")
+                if errors is not None:
+                    errors.append(f"not published: {describe_error(e)}")
             return created
 
         fdp_uri = URIRef(fdp_uri)
         rewrite_graph_subject(graph, subject, fdp_uri)
         self.keep_fdp_managed_links(record_type, fdp_uri, graph)
         self.fdpclient.update_serialized(fdp_uri, graph)
+        if pushed is not None:
+            pushed.append(fdp_uri)
         logger.info("Updated %s %s in the FDP", record_type, fdp_uri)
         # An updated record keeps its state in the FDP
         try:
@@ -411,6 +759,8 @@ class FDPOutput:
             # be pushed into it; the push is reported as failed, as the record may not be published
             logger.warning("Updated %s %s, but it may not be published: %s", record_type, fdp_uri, e)
             self._fail(f"{record_type} {fdp_uri} was updated, but publishing it failed: {e}")
+            if errors is not None:
+                errors.append(f"may not be published: {describe_error(e)}")
         return fdp_uri
 
     def keep_fdp_managed_links(self, record_type: str, fdp_uri: URIRef, graph: Graph) -> None:
