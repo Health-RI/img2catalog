@@ -21,5 +21,5 @@ cd "$REPO"
 uv run python dev-setup/fdp/seed/seed_catalogs.py "$VERSION"
 CATALOG="$(cat "dev-setup/.state/catalog-$VERSION.uri")"
 
-IMG2CATALOG_FDP_PASS=password exec uv run img2catalog -c "$CONFIG" xds --input "$INPUT" map-xds fdp --identifier-from-fdp \
+FDP_PASS=password exec uv run img2catalog -c "$CONFIG" xds --input "$INPUT" map-xds fdp --identifier-from-fdp \
     -f "$FDP_URL" -u albert.einstein@example.com -s "$SPARQL_URL" -c "$CATALOG" "$@"

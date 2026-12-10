@@ -32,7 +32,7 @@ docker pull ghcr.io/health-ri/img2catalog:{VERSION}
 Pass `img2catalog` arguments directly after the image name. Authentication can be supplied via environment variables (see [Environment Variables](#environment-variables)):
 
 ```sh
-docker run -e IMG2CATALOG_FDP_PASS ghcr.io/health-ri/img2catalog:{VERSION} --config {CONFIG_FILE_PATH} xnat --server {XNAT_URL} map-xnat-hriv2 fdp --fdp "{FDP_URL}" -u "albert.einstein@example.com" -c "{CATALOG_URL}"
+docker run -e FDP_PASS ghcr.io/health-ri/img2catalog:{VERSION} --config {CONFIG_FILE_PATH} xnat --server {XNAT_URL} map-xnat-hriv2 fdp --fdp "{FDP_URL}" -u "albert.einstein@example.com" -c "{CATALOG_URL}"
 ```
 
 ### Run on a schedule
@@ -42,7 +42,7 @@ Set `CRON_SCHEDULE` to a standard [cron expression](https://en.wikipedia.org/wik
 ```sh
 docker run \
   -e CRON_SCHEDULE="0 2 * * *" \
-  -e IMG2CATALOG_FDP_PASS="password" \
+  -e FDP_PASS="password" \
   -v "/path/to/examples:/examples:ro" \
   ghcr.io/health-ri/img2catalog:latest \
   --config /examples/xds/example_config.toml xnat --server https://xnat.health-ri.nl map-xnat-hriv2 fdp --fdp "https://fdp.example.com" -u "user" -c "https://fdp.example.com/catalog/my-catalog"
@@ -112,7 +112,7 @@ An updated record keeps the links to its children in the FDP, also to children t
 published if it was still a draft.
 
 When the SPARQL endpoint needs a login (e.g. a secured GraphDB repository answers `Unauthorized`), give its own
-username with `--sparql-username`; the password is read from `IMG2CATALOG_SPARQL_PASS` or prompted for (see
+username with `--sparql-username`; the password is read from `SPARQL_PASS` or prompted for (see
 [Passwords](#passwords)). These credentials are sent with HTTP Basic auth and are separate from the FDP login. Only
 accepted for an `https://` SPARQL URL.
 
@@ -129,7 +129,7 @@ EGA:
 
 FDP:
 - `-f`: URL of the FAIR Data Point (e.g. `https://fdp-test.healthdata.nl/`).
-- `-u`: FDP username (e.g. `albert.einstein@example.com`). The password is read from `IMG2CATALOG_FDP_PASS` or
+- `-u`: FDP username (e.g. `albert.einstein@example.com`). The password is read from `FDP_PASS` or
   prompted for.
 - `-c` (optional): URI of an existing catalog in the FDP to push the datasets into
   (e.g. `https://fdp-test.healthdata.nl/catalog/7835043f-3369-4212-8fd0-8bd3b4c48e32`). Without it, the catalog is
@@ -138,7 +138,7 @@ FDP:
 SPARQL (optional; needed to update records instead of adding them again):
 - `-s`: SPARQL endpoint of the triple store behind the FDP (e.g. `https://sparql-test.healthdata.nl/repositories/fdp`).
 - `--sparql-username`: username of the SPARQL repository, if it requires a login. The password is read from
-  `IMG2CATALOG_SPARQL_PASS` or prompted for.
+  `SPARQL_PASS` or prompted for.
 
 Records pushed by an earlier version of `img2catalog`, with another identifier, are not matched; remove those from the
 FDP once. If the FDP holds more than one dataset or distribution that matches, that one is skipped with a warning until
@@ -264,12 +264,20 @@ The tool can also be configured using environment variables. Here are the enviro
 * XNATPY_HOST: Alternative environment variable for the XNAT server host.
 * XNAT_USER: The XNAT username.
 * XNAT_PASS: The XNAT password.
-* IMG2CATALOG_FDP: The FDP server.
-* IMG2CATALOG_FDP_USER: The FDP username.
-* IMG2CATALOG_FDP_PASS: The FDP password.
-* IMG2CATALOG_SPARQL_ENDPOINT: The SPARQL endpoint.
-* IMG2CATALOG_SPARQL_USER: The SPARQL endpoint username.
-* IMG2CATALOG_SPARQL_PASS: The SPARQL endpoint password.
+* FDP: The FDP server.
+* FDP_USER: The FDP username.
+* FDP_PASS: The FDP password.
+* SPARQL_ENDPOINT: The SPARQL endpoint.
+* SPARQL_USER: The SPARQL endpoint username.
+* SPARQL_PASS: The SPARQL endpoint password.
+* EGA_API_URL: The base URL of the EGA metadata API.
+
+The FDP, SPARQL and EGA variables can also be set with the `IMG2CATALOG_` prefix (e.g. `IMG2CATALOG_FDP_PASS`), as
+in earlier versions. When both are set, the prefixed variable is used.
+
+The variables can also be put in a `.env` file (one `KEY=value` per line) in the directory where you run `img2catalog`.
+Variables that are already set in the environment take precedence over the `.env` file. Keep it out of version control,
+as it holds your passwords.
 
 Commandline arguments take precedence over environment variables. For XNAT, environment variables take
 precedence over `.netrc` login.
@@ -290,7 +298,7 @@ Passwords cannot be given as command line arguments, as these are saved in your 
 `img2catalog` with an error before anything is extracted or pushed.
 
 For each password, `img2catalog`:
-1. uses the environment variable, when it is set: `IMG2CATALOG_FDP_PASS` (FDP), `IMG2CATALOG_SPARQL_PASS` (SPARQL,
+1. uses the environment variable, when it is set: `FDP_PASS` (FDP), `SPARQL_PASS` (SPARQL,
    only when a SPARQL username is given) or `XNAT_PASS` (XNAT);
 2. otherwise, for XNAT, uses the `.netrc` login;
 3. otherwise, when it runs in a terminal, prompts for the password; what you type is not shown;

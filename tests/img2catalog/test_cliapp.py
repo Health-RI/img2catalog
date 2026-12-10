@@ -9,11 +9,17 @@ from rdflib import DCAT, DCTERMS, RDF, Graph, URIRef
 from img2catalog.cli_app import cli_click, load_img2catalog_configuration
 from img2catalog.const import (
     FDP_PASS_ENV,
+    FDP_PASS_SHORT_ENV,
     FDP_SERVER_ENV,
+    FDP_SERVER_SHORT_ENV,
     FDP_USER_ENV,
+    FDP_USER_SHORT_ENV,
     SPARQL_ENV,
     SPARQL_PASS_ENV,
+    SPARQL_PASS_SHORT_ENV,
+    SPARQL_SHORT_ENV,
     SPARQL_USER_ENV,
+    SPARQL_USER_SHORT_ENV,
     XNAT_HOST_ENV,
     XNAT_PASS_ENV,
     XNAT_USER_ENV,
@@ -598,6 +604,11 @@ XNAT_ARGS = ["xnat", "-s", "http://example.com", "map-xnat-hriv2"]
 FDP_ARGS = ["fdp", "--fdp", "http://fdp.example.com", "-u", "userFDP", "-c", "http://catalog.example.com"]
 
 
+def _clear_env(monkeypatch, *names):
+    for name in names:
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture
 def in_terminal(monkeypatch):
     """Run as in a terminal, where the user can be prompted (the CLI runner has no terminal)"""
@@ -613,11 +624,11 @@ def in_terminal(monkeypatch):
             ["xnat-project", "proj", "-s", "http://example.com", "--password=secret", "map-xnat-hriv2", "rdf"],
             XNAT_PASS_ENV,
         ),
-        ([*XNAT_ARGS, *FDP_ARGS, "-p", "secret"], FDP_PASS_ENV),
-        ([*XNAT_ARGS, *FDP_ARGS, "-psecret"], FDP_PASS_ENV),
-        ([*XNAT_ARGS, *FDP_ARGS, "--password", "secret"], FDP_PASS_ENV),
-        ([*XNAT_ARGS, *FDP_ARGS, "--sparql-username", "u", "--sparql-password", "secret"], SPARQL_PASS_ENV),
-        ([*XNAT_ARGS, *FDP_ARGS, "--sparql-password=secret"], SPARQL_PASS_ENV),
+        ([*XNAT_ARGS, *FDP_ARGS, "-p", "secret"], FDP_PASS_SHORT_ENV),
+        ([*XNAT_ARGS, *FDP_ARGS, "-psecret"], FDP_PASS_SHORT_ENV),
+        ([*XNAT_ARGS, *FDP_ARGS, "--password", "secret"], FDP_PASS_SHORT_ENV),
+        ([*XNAT_ARGS, *FDP_ARGS, "--sparql-username", "u", "--sparql-password", "secret"], SPARQL_PASS_SHORT_ENV),
+        ([*XNAT_ARGS, *FDP_ARGS, "--sparql-password=secret"], SPARQL_PASS_SHORT_ENV),
     ],
 )
 @patch("img2catalog.cli_app.FDPOutput")
@@ -648,7 +659,7 @@ def test_password_value_after_double_dash_is_not_rejected(connect, mock_fdp_outp
 @patch("xnat.connect")
 def test_fdp_password_is_prompted_in_terminal(connect, mock_push, mock_fdp_client, isolated_cli_runner, monkeypatch):
     """Without the environment variable, the FDP password is prompted for and not shown."""
-    monkeypatch.delenv(FDP_PASS_ENV, raising=False)
+    _clear_env(monkeypatch, FDP_PASS_ENV, FDP_PASS_SHORT_ENV)
 
     result = isolated_cli_runner.invoke(cli_click, [*XNAT_ARGS, *FDP_ARGS], input="typed_secret\n")
 
@@ -678,12 +689,12 @@ def test_fdp_password_envvar_is_not_prompted(connect, mock_push, mock_fdp_client
 @patch("xnat.connect")
 def test_fdp_password_missing_without_terminal(connect, mock_fdp_output, isolated_cli_runner, monkeypatch):
     """Without a terminal and the environment variable, the run stops with a clear message instead of waiting."""
-    monkeypatch.delenv(FDP_PASS_ENV, raising=False)
+    _clear_env(monkeypatch, FDP_PASS_ENV, FDP_PASS_SHORT_ENV)
 
     result = isolated_cli_runner.invoke(cli_click, [*XNAT_ARGS, *FDP_ARGS])
 
     assert result.exit_code == 1
-    assert f"No FDP password: set {FDP_PASS_ENV}" in result.output
+    assert f"No FDP password: set {FDP_PASS_SHORT_ENV}" in result.output
     mock_fdp_output.assert_not_called()
 
 
@@ -693,7 +704,7 @@ def test_fdp_password_missing_without_terminal(connect, mock_fdp_output, isolate
 def test_sparql_password_is_prompted_in_terminal(connect, mock_fdp_output, isolated_cli_runner, monkeypatch):
     """With a SPARQL username and no environment variable, the SPARQL password is prompted for."""
     monkeypatch.setenv(FDP_PASS_ENV, "passwordFDP")
-    monkeypatch.delenv(SPARQL_PASS_ENV, raising=False)
+    _clear_env(monkeypatch, SPARQL_PASS_ENV, SPARQL_PASS_SHORT_ENV)
     sparql_args = ["-s", "https://sparql.example.com", "--sparql-username", "userSPARQL"]
 
     result = isolated_cli_runner.invoke(cli_click, [*XNAT_ARGS, *FDP_ARGS, *sparql_args], input="typed_sparql\n")
@@ -710,8 +721,8 @@ def test_sparql_password_is_prompted_in_terminal(connect, mock_fdp_output, isola
 def test_sparql_password_not_prompted_without_username(connect, mock_fdp_output, isolated_cli_runner, monkeypatch):
     """Without a SPARQL username, the SPARQL endpoint is used without credentials and there is no prompt."""
     monkeypatch.setenv(FDP_PASS_ENV, "passwordFDP")
-    monkeypatch.delenv(SPARQL_USER_ENV, raising=False)
-    monkeypatch.delenv(SPARQL_PASS_ENV, raising=False)
+    _clear_env(monkeypatch, SPARQL_USER_ENV, SPARQL_USER_SHORT_ENV)
+    _clear_env(monkeypatch, SPARQL_PASS_ENV, SPARQL_PASS_SHORT_ENV)
 
     result = isolated_cli_runner.invoke(cli_click, [*XNAT_ARGS, *FDP_ARGS, "-s", "https://sparql.example.com"])
 
@@ -725,13 +736,13 @@ def test_sparql_password_not_prompted_without_username(connect, mock_fdp_output,
 def test_sparql_password_missing_without_terminal(connect, mock_fdp_output, isolated_cli_runner, monkeypatch):
     """Without a terminal, a SPARQL username without password stops the run instead of running unauthenticated."""
     monkeypatch.setenv(FDP_PASS_ENV, "passwordFDP")
-    monkeypatch.delenv(SPARQL_PASS_ENV, raising=False)
+    _clear_env(monkeypatch, SPARQL_PASS_ENV, SPARQL_PASS_SHORT_ENV)
     sparql_args = ["-s", "https://sparql.example.com", "--sparql-username", "userSPARQL"]
 
     result = isolated_cli_runner.invoke(cli_click, [*XNAT_ARGS, *FDP_ARGS, *sparql_args])
 
     assert result.exit_code == 1
-    assert f"No SPARQL password for user 'userSPARQL': set {SPARQL_PASS_ENV}" in result.output
+    assert f"No SPARQL password for user 'userSPARQL': set {SPARQL_PASS_SHORT_ENV}" in result.output
     mock_fdp_output.assert_not_called()
 
 
@@ -746,3 +757,100 @@ def test_xnat_password_missing_without_terminal(connect, isolated_cli_runner, mo
 
     assert result.exit_code == 1
     assert f"No XNAT password for user 'user': set {XNAT_PASS_ENV} or add a .netrc login" in result.output
+
+
+@patch("fairclient.fdpclient.FDPClient.__init__", return_value=None)
+@patch("img2catalog.cli_app.FDPOutput.push_to_fdp")
+@patch("xnat.connect")
+def test_fdp_short_env_names(connect, mock_push, mock_fdp_client, isolated_cli_runner, monkeypatch):
+    """The FDP URL, username and password can be set without the IMG2CATALOG_ prefix."""
+    _clear_env(monkeypatch, FDP_SERVER_ENV, FDP_USER_ENV, FDP_PASS_ENV)
+    monkeypatch.setenv(FDP_SERVER_SHORT_ENV, "http://fdp.example.com")
+    monkeypatch.setenv(FDP_USER_SHORT_ENV, "shortUser")
+    monkeypatch.setenv(FDP_PASS_SHORT_ENV, "shortPass")
+
+    result = isolated_cli_runner.invoke(cli_click, [*XNAT_ARGS, "fdp", "-c", "http://catalog.example.com"])
+
+    assert result.exit_code == 0, result.output
+    mock_fdp_client.assert_called_once_with("http://fdp.example.com", "shortUser", "shortPass")
+
+
+@patch("img2catalog.cli_app.FDPOutput")
+@patch("xnat.connect")
+def test_sparql_short_env_names(connect, mock_fdp_output, isolated_cli_runner, monkeypatch):
+    """The SPARQL endpoint, username and password can be set without the IMG2CATALOG_ prefix."""
+    _clear_env(monkeypatch, SPARQL_ENV, SPARQL_USER_ENV, SPARQL_PASS_ENV)
+    monkeypatch.setenv(FDP_PASS_SHORT_ENV, "shortPass")
+    monkeypatch.setenv(SPARQL_SHORT_ENV, "https://sparql.example.com")
+    monkeypatch.setenv(SPARQL_USER_SHORT_ENV, "shortSPARQLUser")
+    monkeypatch.setenv(SPARQL_PASS_SHORT_ENV, "shortSPARQLPass")
+
+    result = isolated_cli_runner.invoke(cli_click, [*XNAT_ARGS, *FDP_ARGS])
+
+    assert result.exit_code == 0, result.output
+    kwargs = mock_fdp_output.call_args.kwargs
+    assert kwargs["sparql"] == URIRef("https://sparql.example.com")
+    assert kwargs["sparql_username"] == "shortSPARQLUser"
+    assert kwargs["sparql_password"] == "shortSPARQLPass"
+
+
+@patch("fairclient.fdpclient.FDPClient.__init__", return_value=None)
+@patch("img2catalog.cli_app.FDPOutput.push_to_fdp")
+@patch("xnat.connect")
+def test_prefixed_env_names_take_precedence(connect, mock_push, mock_fdp_client, isolated_cli_runner, monkeypatch):
+    """When both are set, the variables with the IMG2CATALOG_ prefix are used."""
+    monkeypatch.setenv(FDP_SERVER_ENV, "http://prefixed.example.com")
+    monkeypatch.setenv(FDP_SERVER_SHORT_ENV, "http://short.example.com")
+    monkeypatch.setenv(FDP_USER_ENV, "prefixedUser")
+    monkeypatch.setenv(FDP_USER_SHORT_ENV, "shortUser")
+    monkeypatch.setenv(FDP_PASS_ENV, "prefixedPass")
+    monkeypatch.setenv(FDP_PASS_SHORT_ENV, "shortPass")
+
+    result = isolated_cli_runner.invoke(cli_click, [*XNAT_ARGS, "fdp", "-c", "http://catalog.example.com"])
+
+    assert result.exit_code == 0, result.output
+    mock_fdp_client.assert_called_once_with("http://prefixed.example.com", "prefixedUser", "prefixedPass")
+
+
+@patch("fairclient.fdpclient.FDPClient.__init__", return_value=None)
+@patch("img2catalog.cli_app.FDPOutput.push_to_fdp")
+@patch("xnat.connect")
+def test_dotenv_in_current_directory_is_loaded(connect, mock_push, mock_fdp_client, isolated_cli_runner, monkeypatch):
+    """The .env file in the current directory sets the variables, with comments, quotes and empty values allowed."""
+    # Set to empty (unset for img2catalog), so monkeypatch removes what the .env file sets after the test
+    for name in (
+        FDP_SERVER_ENV,
+        FDP_USER_ENV,
+        FDP_PASS_ENV,
+        FDP_SERVER_SHORT_ENV,
+        FDP_USER_SHORT_ENV,
+        FDP_PASS_SHORT_ENV,
+    ):
+        monkeypatch.setenv(name, "")
+    pathlib.Path(".env").write_text(
+        "# FDP\nFDP=http://fdp.example.com\nexport FDP_USER='dotenvUser'\nFDP_PASS=\"dotenv=Pass\"\nSPARQL_PASS=\n",
+        encoding="utf-8",
+    )
+
+    result = isolated_cli_runner.invoke(cli_click, [*XNAT_ARGS, "fdp", "-c", "http://catalog.example.com"])
+
+    assert result.exit_code == 0, result.output
+    mock_fdp_client.assert_called_once_with("http://fdp.example.com", "dotenvUser", "dotenv=Pass")
+
+
+@patch("fairclient.fdpclient.FDPClient.__init__", return_value=None)
+@patch("img2catalog.cli_app.FDPOutput.push_to_fdp")
+@patch("xnat.connect")
+def test_environment_takes_precedence_over_dotenv(
+    connect, mock_push, mock_fdp_client, isolated_cli_runner, monkeypatch
+):
+    """A variable already set in the environment is not replaced by the .env file."""
+    monkeypatch.setenv(FDP_PASS_SHORT_ENV, "environmentPass")
+    monkeypatch.setenv(FDP_PASS_ENV, "")
+    monkeypatch.setenv(FDP_USER_SHORT_ENV, "")
+    pathlib.Path(".env").write_text("FDP_USER=dotenvUser\nFDP_PASS=dotenvPass\n", encoding="utf-8")
+
+    result = isolated_cli_runner.invoke(cli_click, [*XNAT_ARGS, *FDP_ARGS])
+
+    assert result.exit_code == 0, result.output
+    mock_fdp_client.assert_called_once_with("http://fdp.example.com", "userFDP", "environmentPass")

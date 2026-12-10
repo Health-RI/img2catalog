@@ -19,13 +19,20 @@ from img2catalog.__about__ import __version__
 from img2catalog.configmanager import load_img2catalog_configuration
 from img2catalog.const import (
     EGA_API_URL_ENV,
+    EGA_API_URL_SHORT_ENV,
     EGA_DEFAULT_API_URL,
     FDP_PASS_ENV,
+    FDP_PASS_SHORT_ENV,
     FDP_SERVER_ENV,
+    FDP_SERVER_SHORT_ENV,
     FDP_USER_ENV,
+    FDP_USER_SHORT_ENV,
     SPARQL_ENV,
     SPARQL_PASS_ENV,
+    SPARQL_PASS_SHORT_ENV,
+    SPARQL_SHORT_ENV,
     SPARQL_USER_ENV,
+    SPARQL_USER_SHORT_ENV,
     XNAT_HOST_ENV,
     XNAT_PASS_ENV,
     XNAT_USER_ENV,
@@ -91,9 +98,9 @@ def __connect_xnat(server: str, username: Optional[str]) -> XNATSession:
 
 # Password arguments that were removed, as a password on the command line is saved in the shell history
 _REMOVED_PASSWORD_ARGUMENTS = {
-    "-p": f"{FDP_PASS_ENV} (FDP) or {XNAT_PASS_ENV} (XNAT)",
-    "--password": f"{FDP_PASS_ENV} (FDP) or {XNAT_PASS_ENV} (XNAT)",
-    "--sparql-password": SPARQL_PASS_ENV,
+    "-p": f"{FDP_PASS_SHORT_ENV} (FDP) or {XNAT_PASS_ENV} (XNAT)",
+    "--password": f"{FDP_PASS_SHORT_ENV} (FDP) or {XNAT_PASS_ENV} (XNAT)",
+    "--sparql-password": SPARQL_PASS_SHORT_ENV,
 }
 
 
@@ -108,12 +115,39 @@ def _find_removed_password_argument(args: Sequence[str]) -> Optional[str]:
     return None
 
 
+def _load_dotenv(path: Path) -> None:
+    """Set the variables of a .env file (KEY=value lines) that are not set in the environment yet.
+
+    Variables set in the environment take precedence, so the .env file only fills in what is missing.
+    """
+    if not path.is_file():
+        return
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = (part.strip() for part in line.split("=", 1))
+        if key.startswith("export "):
+            key = key[len("export ") :].strip()
+        for quote in ('"', "'"):
+            if len(value) > 1 and value.startswith(quote) and value.endswith(quote):
+                value = value[1:-1]
+                break
+        if key and value and not os.environ.get(key):
+            os.environ[key] = value
+
+
 class Img2CatalogGroup(click.Group):
-    """Rejects the removed password arguments before any command runs.
+    """Loads the .env file of the current directory, and rejects the removed password arguments before any command runs.
 
     The commands are chained, so the options of the output are only parsed after the input has extracted the
     metadata. Checking all arguments up front makes sure nothing is extracted or pushed.
     """
+
+    def main(self, *args, **kwargs):
+        # Before the options are parsed, as they are read from the environment variables
+        _load_dotenv(Path.cwd() / ".env")
+        return super().main(*args, **kwargs)
 
     def parse_args(self, ctx: click.Context, args: List[str]) -> List[str]:
         removed = _find_removed_password_argument(args)
@@ -138,11 +172,12 @@ def _is_terminal() -> bool:
     return True
 
 
-def _get_password(env_name: str, prompt: str) -> Optional[str]:
-    """Return the password from the environment variable, else prompt for it in a terminal, else None"""
-    password = os.environ.get(env_name)
-    if password:
-        return password
+def _get_password(env_names: Sequence[str], prompt: str) -> Optional[str]:
+    """Return the password from the first environment variable set, else prompt for it in a terminal, else None"""
+    for env_name in env_names:
+        password = os.environ.get(env_name)
+        if password:
+            return password
     if _is_terminal():
         return click.prompt(prompt, hide_input=True)
     return None
@@ -297,14 +332,21 @@ def output_rdf(ctx: click.Context, output: click.Path, format: str):
         rdf_output.to_stdout(mapped_objects)
 
 
-@click.option("-f", "--fdp", envvar=FDP_SERVER_ENV, type=str, required=True, help="URL of FDP to push datasets to")
+@click.option(
+    "-f",
+    "--fdp",
+    envvar=[FDP_SERVER_ENV, FDP_SERVER_SHORT_ENV],
+    type=str,
+    required=True,
+    help="URL of FDP to push datasets to",
+)
 @click.option(
     "-u",
     "--username",
-    envvar=FDP_USER_ENV,
+    envvar=[FDP_USER_ENV, FDP_USER_SHORT_ENV],
     type=str,
     required=True,
-    help=f"Username of FDP to push to. The password is read from {FDP_PASS_ENV} or prompted for.",
+    help=f"Username of FDP to push to. The password is read from {FDP_PASS_SHORT_ENV} or prompted for.",
 )
 @click.option(
     "-c",
@@ -329,18 +371,18 @@ def output_rdf(ctx: click.Context, output: click.Path, format: str):
 @click.option(
     "-s",
     "--sparql",
-    envvar=SPARQL_ENV,
+    envvar=[SPARQL_ENV, SPARQL_SHORT_ENV],
     type=URIRef,
     help=" URL of SPARQL endpoint of FDP, used for querying which records to update",
 )
 @click.option(
     "--sparql-username",
-    envvar=SPARQL_USER_ENV,
+    envvar=[SPARQL_USER_ENV, SPARQL_USER_SHORT_ENV],
     type=str,
     default=None,
     help=(
         "Username of the SPARQL endpoint (e.g. GraphDB), sent with HTTP Basic auth. Not the FDP login. "
-        f"Requires an HTTPS SPARQL URL. The password is read from {SPARQL_PASS_ENV} or prompted for."
+        f"Requires an HTTPS SPARQL URL. The password is read from {SPARQL_PASS_SHORT_ENV} or prompted for."
     ),
 )
 @click.option(
@@ -369,18 +411,18 @@ def output_fdp(
     config = ctx.obj["config"]
     mapped_objects = ctx.obj["mapped_objects"]
 
-    password = _get_password(FDP_PASS_ENV, "FDP password")
+    password = _get_password([FDP_PASS_ENV, FDP_PASS_SHORT_ENV], "FDP password")
     if not password:
         raise click.ClickException(
-            f"No FDP password: set {FDP_PASS_ENV}, or run img2catalog in a terminal to be prompted for it"
+            f"No FDP password: set {FDP_PASS_SHORT_ENV}, or run img2catalog in a terminal to be prompted for it"
         )
     sparql_password = None
     if sparql and sparql_username:
-        sparql_password = _get_password(SPARQL_PASS_ENV, "SPARQL password")
+        sparql_password = _get_password([SPARQL_PASS_ENV, SPARQL_PASS_SHORT_ENV], "SPARQL password")
         if not sparql_password:
             raise click.ClickException(
-                f"No SPARQL password for user '{sparql_username}': set {SPARQL_PASS_ENV}, or run img2catalog in a "
-                "terminal to be prompted for it"
+                f"No SPARQL password for user '{sparql_username}': set {SPARQL_PASS_SHORT_ENV}, or run img2catalog "
+                "in a terminal to be prompted for it"
             )
 
     if identifier_from_fdp and "identifier" in (config.get("xds", {}).get("column_mapping") or {}).values():
@@ -519,7 +561,7 @@ mapping_xds.add_command(output_fdp)
 )
 @click.option(
     "--api-url",
-    envvar=EGA_API_URL_ENV,
+    envvar=[EGA_API_URL_ENV, EGA_API_URL_SHORT_ENV],
     type=str,
     default=EGA_DEFAULT_API_URL,
     help=f"Base URL of the EGA metadata API. Defaults to {EGA_DEFAULT_API_URL}.",
