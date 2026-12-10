@@ -364,3 +364,9 @@ def test_map_fills_rights_from_text_and_from_a_url(default_csv_data, default_con
 
     assert from_text.rights.value == "Research use only"
     assert str(from_url.rights) == "https://example.com/license"
+
+
+def test_format_identifier_keeps_a_given_identifier_that_is_a_full_uri():
+    """An identifier written back from the FDP, or from an earlier run, already is what the dataset is found by."""
+    for given in ("http://fdp.example.com/dataset/abc", "https://www.example.com/img-123/ds-1"):
+        assert format_identifier("https://www.example.com/img-123", given) == given

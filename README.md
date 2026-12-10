@@ -268,6 +268,9 @@ keywords and landing page, and a stable identifier:
   stops the run with the line number, so given and generated identifiers never mix. A stable identifier lets
   a rerun with the SPARQL endpoint update the dataset in the FDP, instead of adding it again. Rows with the same
   identifier are refused with an error, as one would overwrite the other.
+- A cell that is a full URI (with a scheme and a host, like `https://fdp.example.com/dataset/<uuid>`) is used as the
+  identifier as it is, without the prefix. So the `identifier` column of the report of a push can be added to the input
+  as it is: a rerun with the SPARQL endpoint then updates the datasets instead of creating them again.
 
 The XDS input can be serialized to RDF or pushed to an FDP, for example to try out your input and configuration:
 ```sh
