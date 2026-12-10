@@ -1325,7 +1325,7 @@ def test_api_key_from_environment(fdp, isolated_cli_runner):
 
 
 @pytest.mark.parametrize(
-    "extra, message",
+    ("extra", "message"),
     [
         (["--api-key", "secret", "-u", "user"], "not both"),
         (["--api-key", "secret", "-p", "password"], "not both"),
