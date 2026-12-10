@@ -25,9 +25,10 @@ class FDPApiKeyClient(FDPClient):
     def __init__(self, base_url: str, api_key: str):
         super().__init__(base_url, "", api_key)
 
-    def login_fdp(self, username: str, password: str, timeout: float = 60) -> str:
+    def login_fdp(self, username: str, password: str, timeout: float = 60) -> str:  # noqa: ARG002
         """Does not log in: the API key (given as the password) is the token."""
         return password
+
 
 FDP_O = Namespace("https://w3id.org/fdp/fdp-o#")
 LDP = Namespace("http://www.w3.org/ns/ldp#")
