@@ -5,6 +5,7 @@ from freezegun import freeze_time
 from rdflib.compare import to_isomorphic
 
 from img2catalog.cli_app import cli_click
+from img2catalog.const import XNAT_PASS_ENV
 
 TEST_CONFIG = pathlib.Path(__file__).parent / "examples/xnat/integration-test-config.toml"
 
@@ -38,13 +39,12 @@ def test_xnat_integration(
             xnat4tests_uri,
             "-u",
             "admin",
-            "-p",
-            "admin",
             "map-xnat-hriv2",
             "rdf",
             "-o",
             f"{tmp_path}/output.ttl",
         ],
+        env={XNAT_PASS_ENV: "admin"},
     )
     result_graph = empty_graph.parse(source=f"{tmp_path}/output.ttl")
     reference_graph = second_empty_graph.parse(
@@ -85,14 +85,13 @@ def test_xnat_integration_single_dataset(
             xnat4tests_uri,
             "-u",
             "admin",
-            "-p",
-            "admin",
             "protected_optin",
             "map-xnat-hriv2",
             "rdf",
             "-o",
             f"{tmp_path}/output.ttl",
         ],
+        env={XNAT_PASS_ENV: "admin"},
     )
     result_graph = empty_graph.parse(source=f"{tmp_path}/output.ttl")
     reference_graph = second_empty_graph.parse(

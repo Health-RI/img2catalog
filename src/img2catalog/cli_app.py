@@ -1,7 +1,10 @@
+import ctypes
 import logging
+import os
+import sys
 import uuid
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import click
 import xnat
@@ -16,13 +19,20 @@ from img2catalog.__about__ import __version__
 from img2catalog.configmanager import load_img2catalog_configuration
 from img2catalog.const import (
     EGA_API_URL_ENV,
+    EGA_API_URL_SHORT_ENV,
     EGA_DEFAULT_API_URL,
     FDP_PASS_ENV,
+    FDP_PASS_SHORT_ENV,
     FDP_SERVER_ENV,
+    FDP_SERVER_SHORT_ENV,
     FDP_USER_ENV,
+    FDP_USER_SHORT_ENV,
     SPARQL_ENV,
     SPARQL_PASS_ENV,
+    SPARQL_PASS_SHORT_ENV,
+    SPARQL_SHORT_ENV,
     SPARQL_USER_ENV,
+    SPARQL_USER_SHORT_ENV,
     XNAT_HOST_ENV,
     XNAT_PASS_ENV,
     XNAT_USER_ENV,
@@ -51,11 +61,17 @@ from img2catalog.mappings.xnat import map_xnat_to_healthriv2
 from img2catalog.outputs.fdp import FDPError, FDPOutput
 from img2catalog.outputs.rdf import RDFOutput
 
+if sys.platform == "win32":
+    import msvcrt
+
 logger = logging.getLogger(__name__)
 
 
-def __connect_xnat(server: str, username: str, password: str) -> XNATSession:
+def __connect_xnat(server: str, username: Optional[str]) -> XNATSession:
     """This function collects credentials and connects to XNAT
+
+    The password is read from the environment variable. When it is not set, xnatpy uses the .netrc login or, when a
+    username is given, prompts for the password without showing it.
 
     Parameters
     ----------
@@ -63,8 +79,6 @@ def __connect_xnat(server: str, username: str, password: str) -> XNATSession:
         XNAT server to connect (including https://)
     username: str
         Username of XNAT user
-    password: str
-         Password of XNAT user
 
     Returns
     -------
@@ -73,10 +87,103 @@ def __connect_xnat(server: str, username: str, password: str) -> XNATSession:
 
     logger.debug("Connecting to server %s using username %s", server, username)
 
-    return xnat.connect(server=server, user=username, password=password)
+    try:
+        return xnat.connect(server=server, user=username, password=os.environ.get(XNAT_PASS_ENV) or None)
+    except EOFError as e:
+        # getpass raises EOFError when there is no terminal to prompt for the password, e.g. a scheduled Docker run
+        raise click.ClickException(
+            f"No XNAT password for user '{username}': set {XNAT_PASS_ENV} or add a .netrc login"
+        ) from e
 
 
-@click.group(invoke_without_command=True)
+# Password arguments that were removed, as a password on the command line is saved in the shell history
+_REMOVED_PASSWORD_ARGUMENTS = {
+    "-p": f"{FDP_PASS_SHORT_ENV} (FDP) or {XNAT_PASS_ENV} (XNAT)",
+    "--password": f"{FDP_PASS_SHORT_ENV} (FDP) or {XNAT_PASS_ENV} (XNAT)",
+    "--sparql-password": SPARQL_PASS_SHORT_ENV,
+}
+
+
+def _find_removed_password_argument(args: Sequence[str]) -> Optional[str]:
+    """Return the removed password argument in the command line arguments, or None"""
+    for arg in args:
+        if arg == "--":
+            break
+        name = arg.split("=", 1)[0] if arg.startswith("--") else arg[:2]
+        if name in _REMOVED_PASSWORD_ARGUMENTS:
+            return name
+    return None
+
+
+def _load_dotenv(path: Path) -> None:
+    """Set the variables of a .env file (KEY=value lines) that are not set in the environment yet.
+
+    Variables set in the environment take precedence, so the .env file only fills in what is missing.
+    """
+    if not path.is_file():
+        return
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = (part.strip() for part in line.split("=", 1))
+        if key.startswith("export "):
+            key = key[len("export ") :].strip()
+        for quote in ('"', "'"):
+            if len(value) > 1 and value.startswith(quote) and value.endswith(quote):
+                value = value[1:-1]
+                break
+        if key and value and not os.environ.get(key):
+            os.environ[key] = value
+
+
+class Img2CatalogGroup(click.Group):
+    """Loads the .env file of the current directory, and rejects the removed password arguments before any command runs.
+
+    The commands are chained, so the options of the output are only parsed after the input has extracted the
+    metadata. Checking all arguments up front makes sure nothing is extracted or pushed.
+    """
+
+    def main(self, *args, **kwargs):
+        # Before the options are parsed, as they are read from the environment variables
+        _load_dotenv(Path.cwd() / ".env")
+        return super().main(*args, **kwargs)
+
+    def parse_args(self, ctx: click.Context, args: List[str]) -> List[str]:
+        removed = _find_removed_password_argument(args)
+        if removed:
+            raise click.UsageError(
+                f"{removed} is no longer supported: passwords given on the command line are saved in your shell "
+                f"history. Set {_REMOVED_PASSWORD_ARGUMENTS[removed]}, or leave it out to be prompted for the "
+                "password.",
+                ctx=ctx,
+            )
+        return super().parse_args(ctx, args)
+
+
+def _is_terminal() -> bool:
+    """Whether img2catalog runs in a terminal, so the user can be prompted"""
+    if not sys.stdin.isatty():
+        return False
+    if sys.platform == "win32":
+        # On Windows the NUL device also counts as a TTY, while only a console can be prompted
+        handle = msvcrt.get_osfhandle(sys.stdin.fileno())
+        return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(ctypes.c_ulong())))
+    return True
+
+
+def _get_password(env_names: Sequence[str], prompt: str) -> Optional[str]:
+    """Return the password from the first environment variable set, else prompt for it in a terminal, else None"""
+    for env_name in env_names:
+        password = os.environ.get(env_name)
+        if password:
+            return password
+    if _is_terminal():
+        return click.prompt(prompt, hide_input=True)
+    return None
+
+
+@click.group(cls=Img2CatalogGroup, invoke_without_command=True)
 # wontfix
 # https://github.com/pallets/click/issues/714
 @click.option(
@@ -151,33 +258,16 @@ def cli_click(
     type=str,
     default=None,
     envvar=XNAT_USER_ENV,
-    help=f"Username to use, leave empty to use netrc entry or anonymous login or environment variable {XNAT_USER_ENV}.",
-)
-@click.option(
-    "-p",
-    "--password",
-    type=str,
-    default=None,
-    envvar=XNAT_PASS_ENV,
     help=(
-        "Password to use with the username, leave empty when using netrc. If a"
-        " username is given and no password or environment variable, there will be a prompt on the console"
-        f" requesting the password. Environment variable: {XNAT_PASS_ENV}"
+        f"Username to use, leave empty to use netrc entry or anonymous login or environment variable {XNAT_USER_ENV}."
+        f" The password is read from {XNAT_PASS_ENV}, the netrc entry or prompted for."
     ),
 )
 @click.pass_context
-def input_xnat(ctx: click.Context, server: str, username: str, password: str):
+def input_xnat(ctx: click.Context, server: str, username: str):
     """Extract metadata from the projects on an XNAT server."""
     config = ctx.obj["config"]
-    # If username is not environment variable and password is, that's usually not intended
-    # Thus we clear password so xnatpy can deal with it
-    if (
-        ctx.get_parameter_source("username") != click.core.ParameterSource.ENVIRONMENT
-        and ctx.get_parameter_source("password") == click.core.ParameterSource.ENVIRONMENT
-    ):
-        password = None
-
-    ctx.obj["xnat_conn"] = __connect_xnat(server, username, password)
+    ctx.obj["xnat_conn"] = __connect_xnat(server, username)
 
     with ctx.obj["xnat_conn"] as session:
         logger.debug("Connected to XNAT server")
@@ -242,9 +332,22 @@ def output_rdf(ctx: click.Context, output: click.Path, format: str):
         rdf_output.to_stdout(mapped_objects)
 
 
-@click.option("-f", "--fdp", envvar=FDP_SERVER_ENV, type=str, required=True, help="URL of FDP to push datasets to")
-@click.option("-u", "--username", envvar=FDP_USER_ENV, type=str, required=True, help="Username of FDP to push to")
-@click.option("-p", "--password", envvar=FDP_PASS_ENV, type=str, required=True, help="Password of FDP to push to")
+@click.option(
+    "-f",
+    "--fdp",
+    envvar=[FDP_SERVER_ENV, FDP_SERVER_SHORT_ENV],
+    type=str,
+    required=True,
+    help="URL of FDP to push datasets to",
+)
+@click.option(
+    "-u",
+    "--username",
+    envvar=[FDP_USER_ENV, FDP_USER_SHORT_ENV],
+    type=str,
+    required=True,
+    help=f"Username of FDP to push to. The password is read from {FDP_PASS_SHORT_ENV} or prompted for.",
+)
 @click.option(
     "-c",
     "--catalog",
@@ -268,26 +371,19 @@ def output_rdf(ctx: click.Context, output: click.Path, format: str):
 @click.option(
     "-s",
     "--sparql",
-    envvar=SPARQL_ENV,
+    envvar=[SPARQL_ENV, SPARQL_SHORT_ENV],
     type=URIRef,
     help=" URL of SPARQL endpoint of FDP, used for querying which records to update",
 )
 @click.option(
     "--sparql-username",
-    envvar=SPARQL_USER_ENV,
+    envvar=[SPARQL_USER_ENV, SPARQL_USER_SHORT_ENV],
     type=str,
     default=None,
     help=(
         "Username of the SPARQL endpoint (e.g. GraphDB), sent with HTTP Basic auth. Not the FDP login. "
-        "Requires an HTTPS SPARQL URL."
+        f"Requires an HTTPS SPARQL URL. The password is read from {SPARQL_PASS_SHORT_ENV} or prompted for."
     ),
-)
-@click.option(
-    "--sparql-password",
-    envvar=SPARQL_PASS_ENV,
-    type=str,
-    default=None,
-    help="Password of the SPARQL endpoint",
 )
 @click.option(
     "--identifier-from-fdp",
@@ -305,17 +401,29 @@ def output_fdp(
     ctx: click.Context,
     fdp: str,
     username: str,
-    password: str,
     catalog: URIRef,
     update_catalog: bool,
     sparql: str,
     sparql_username: str,
-    sparql_password: str,
     identifier_from_fdp: bool,
 ):
     """Push metadata to a FAIR Data Point (FDP): the Catalog, Datasets and Distributions."""
     config = ctx.obj["config"]
     mapped_objects = ctx.obj["mapped_objects"]
+
+    password = _get_password([FDP_PASS_ENV, FDP_PASS_SHORT_ENV], "FDP password")
+    if not password:
+        raise click.ClickException(
+            f"No FDP password: set {FDP_PASS_SHORT_ENV}, or run img2catalog in a terminal to be prompted for it"
+        )
+    sparql_password = None
+    if sparql and sparql_username:
+        sparql_password = _get_password([SPARQL_PASS_ENV, SPARQL_PASS_SHORT_ENV], "SPARQL password")
+        if not sparql_password:
+            raise click.ClickException(
+                f"No SPARQL password for user '{sparql_username}': set {SPARQL_PASS_SHORT_ENV}, or run img2catalog "
+                "in a terminal to be prompted for it"
+            )
 
     if identifier_from_fdp and "identifier" in (config.get("xds", {}).get("column_mapping") or {}).values():
         logger.warning(
@@ -361,35 +469,18 @@ def output_fdp(
     type=str,
     default=None,
     envvar=XNAT_USER_ENV,
-    help=f"Username to use, leave empty to use netrc entry or anonymous login or environment variable {XNAT_USER_ENV}.",
-)
-@click.option(
-    "-p",
-    "--password",
-    type=str,
-    default=None,
-    envvar=XNAT_PASS_ENV,
     help=(
-        "Password to use with the username, leave empty when using netrc. If a"
-        " username is given and no password or environment variable, there will be a prompt on the console"
-        f" requesting the password. Environment variable: {XNAT_PASS_ENV}"
+        f"Username to use, leave empty to use netrc entry or anonymous login or environment variable {XNAT_USER_ENV}."
+        f" The password is read from {XNAT_PASS_ENV}, the netrc entry or prompted for."
     ),
 )
 @click.pass_context
-def input_xnat_project(ctx: click.Context, project_id: str, server: str, username: str, password: str):
+def input_xnat_project(ctx: click.Context, project_id: str, server: str, username: str):
     """Extract metadata from one XNAT project.
 
     The XNAT project is specified by project ID."""
     config = ctx.obj["config"]
-    # If username is not environment variable and password is, that's usually not intended
-    # Thus we clear password so xnatpy can deal with it
-    if (
-        ctx.get_parameter_source("username") != click.core.ParameterSource.ENVIRONMENT
-        and ctx.get_parameter_source("password") == click.core.ParameterSource.ENVIRONMENT
-    ):
-        password = None
-
-    ctx.obj["xnat_conn"] = __connect_xnat(server, username, password)
+    ctx.obj["xnat_conn"] = __connect_xnat(server, username)
 
     with ctx.obj["xnat_conn"] as session:
         project = session.projects[project_id]
@@ -470,7 +561,7 @@ mapping_xds.add_command(output_fdp)
 )
 @click.option(
     "--api-url",
-    envvar=EGA_API_URL_ENV,
+    envvar=[EGA_API_URL_ENV, EGA_API_URL_SHORT_ENV],
     type=str,
     default=EGA_DEFAULT_API_URL,
     help=f"Base URL of the EGA metadata API. Defaults to {EGA_DEFAULT_API_URL}.",
