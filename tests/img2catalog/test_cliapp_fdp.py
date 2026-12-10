@@ -1340,3 +1340,29 @@ def test_api_key_and_login_are_exclusive_and_one_is_required(fdp, isolated_cli_r
     assert result.exit_code == 2
     assert message in result.output
     assert not fdp.datasets
+
+
+@pytest.mark.parametrize("identifier_from_fdp", [True, False])
+def test_xds_rerun_updates_datasets_when_their_identifiers_are_written_back_to_the_input(
+    fdp, isolated_cli_runner, tmp_path, identifier_from_fdp
+):
+    """Push, take the identifiers of the report, add them to the input as the column mapped to 'identifier', rerun."""
+    catalog = existing_catalog(fdp)
+    flags = ["--identifier-from-fdp"] if identifier_from_fdp else []
+    first_config = EXAMPLES / "xds" / "example_config.toml"
+    first_csv = EXAMPLES / "xds" / "input_example.csv"
+    run(
+        isolated_cli_runner,
+        ["-c", str(first_config), "xds", "--input", str(first_csv), "map-xds", *FDP_ARGS, "-c", str(catalog), *flags],
+    )
+    created = list(fdp.of_type("dataset"))
+    assert len(created) == 5
+    # What the report gives as 'identifier': the identifier the dataset has in the FDP after the push
+    identifiers = [_identifier(fdp, dataset) for dataset in created]
+
+    config, csv = _xds_example_with_identifiers(tmp_path, identifiers)
+    run(isolated_cli_runner, ["-c", str(config), "xds", "--input", str(csv), "map-xds", *FDP_ARGS, "-c", str(catalog)])
+
+    assert set(fdp.of_type("dataset")) == set(created), "the rerun updated the datasets instead of adding new ones"
+    assert [_identifier(fdp, dataset) for dataset in created] == identifiers
+    assert_fdp_consistent(fdp)
