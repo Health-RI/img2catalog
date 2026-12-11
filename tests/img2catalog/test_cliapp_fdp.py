@@ -1361,8 +1361,13 @@ def test_xds_rerun_updates_datasets_when_their_identifiers_are_written_back_to_t
     identifiers = [_identifier(fdp, dataset) for dataset in created]
 
     config, csv = _xds_example_with_identifiers(tmp_path, identifiers)
+    # A change in the export, to see that the existing datasets are updated and not only found
+    csv.write_text(csv.read_text().replace("CT scan sessions of Hospital A in 2024", "Changed description"))
     run(isolated_cli_runner, ["-c", str(config), "xds", "--input", str(csv), "map-xds", *FDP_ARGS, "-c", str(catalog)])
 
     assert set(fdp.of_type("dataset")) == set(created), "the rerun updated the datasets instead of adding new ones"
+    descriptions = {str(fdp.records[d].value(d, DCTERMS.description)) for d in created}
+    assert "Changed description" in descriptions
+    assert "CT scan sessions of Hospital A in 2024" not in descriptions
     assert [_identifier(fdp, dataset) for dataset in created] == identifiers
     assert_fdp_consistent(fdp)

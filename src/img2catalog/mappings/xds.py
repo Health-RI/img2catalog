@@ -99,7 +99,11 @@ def format_title(data) -> str:
 
 
 def _is_full_uri(identifier: str) -> bool:
-    parts = urlsplit(identifier)
+    try:
+        parts = urlsplit(identifier)
+    except ValueError:
+        # Not a URI that can be parsed (e.g. an unmatched '[' in the host), so a plain identifier
+        return False
     return bool(parts.scheme and parts.netloc)
 
 
