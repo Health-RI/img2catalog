@@ -1,0 +1,32 @@
+# Configuration for pushing an XDS export to an FDP with push_to_fdp.sh, and writing back the identifiers of the report.
+# Replace the example values by those of the data holder.
+
+[xds]
+# Map columns of the CSV file to properties of the dataset. Columns that are not in the export, and empty cells, leave
+# the values of [dataset] as they are.
+# For a rerun that updates the datasets instead of creating them again, add the identifiers of the report of the first
+# push (the FDP URLs, as they are) to the export as an 'identifier' column, and remove the # before the mapping below.
+[xds.column_mapping]
+"description" = "description"
+"keywords" = "keyword"
+# "identifier" = "identifier"
+
+[dataset]
+# Prefix of the identifiers that are generated for the datasets (replaced by the FDP URL with --identifier-from-fdp)
+identifier = "https://www.example.com/img-123"
+description = "This is imaging data description"
+theme = ["http://publications.europa.eu/resource/authority/data-theme/HEAL"]
+keyword = ["list", "of", "key", "words"]
+access_rights = "http://publications.europa.eu/resource/authority/access-right/NON_PUBLIC"
+applicable_legislation = ["http://data.europa.eu/eli/reg/2025/327/oj"]
+
+# The creator of a dataset is the publisher
+[dataset.publisher]
+name = ["Example publisher"]
+identifier = ["http://example.com"]
+mbox = "mailto:publisher@example.com"
+homepage = "http://www.example.com"
+
+[dataset.contact_point]
+formatted_name = "Example Data Management office"
+email = "mailto:datamanager@example.com"
