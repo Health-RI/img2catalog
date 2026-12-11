@@ -82,7 +82,7 @@ img2catalog xnat --server https://xnat.health-ri.nl map-xnat-hriv2 fdp --fdp "ht
 
 Instead of a username and password, an API key of the FDP can be used, which is sent as Bearer token. Give it with the
 environment variable `IMG2CATALOG_FDP_API_KEY` (preferred, as arguments are visible to other users of the machine) or
-`--api-key`, and not together with `-u` or `-p`:
+`--api-key`, and not together with `-u` or `-p`. The key is only sent to an HTTPS FDP (or one on this machine):
 
 ```sh
 IMG2CATALOG_FDP_API_KEY="<key>" img2catalog xnat --server https://xnat.health-ri.nl map-xnat-hriv2 fdp --fdp "https://fdp-test.healthdata.nl" -c "https://fdp-test.healthdata.nl/catalog/my-catalog"

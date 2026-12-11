@@ -30,6 +30,9 @@ class FDPApiKeyClient(FDPClient):
         return password
 
 
+# FDP hosts on this machine, to which an API key can be sent without HTTPS
+LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1")
+
 FDP_O = Namespace("https://w3id.org/fdp/fdp-o#")
 LDP = Namespace("http://www.w3.org/ns/ldp#")
 
@@ -65,6 +68,10 @@ class FDPSPARQLAuthError(FDPError):
 
 class FDPSPARQLInsecureError(FDPError):
     """SPARQL credentials were given for an endpoint without HTTPS, where Basic auth would send them in clear text."""
+
+
+class FDPApiKeyInsecureError(FDPError):
+    """An API key was given for an FDP without HTTPS, where the Bearer token would be sent in clear text."""
 
 
 class FDPRecordOriginError(FDPError):
@@ -283,8 +290,8 @@ class FDPOutput:
         self,
         config: Dict,
         fdp: str,
-        fdp_username: Union[str, None],
-        fdp_password: Union[str, None],
+        fdp_username: Union[str, None] = None,
+        fdp_password: Union[str, None] = None,
         catalog_uri: Union[str, None] = None,
         sparql: Union[str, None] = None,
         update_catalog: bool = False,
@@ -307,6 +314,12 @@ class FDPOutput:
         self._last_report_row: Optional[DatasetReportRow] = None
         self._fdp_origins: Optional[Set[Tuple[str, str]]] = None
         if fdp_api_key:
+            fdp_url = urlsplit(self.fdp)
+            # The key is sent with every request, so over HTTP anyone on the network can read it (a local FDP is fine)
+            if fdp_url.scheme.lower() != "https" and fdp_url.hostname not in LOOPBACK_HOSTS:
+                raise FDPApiKeyInsecureError(
+                    f"Refusing to send the API key to {self.fdp}: give an HTTPS URL for the FDP"
+                )
             self.fdpclient = FDPApiKeyClient(self.fdp, fdp_api_key)
         else:
             self.fdpclient = FDPClient(self.fdp, fdp_username, fdp_password)
