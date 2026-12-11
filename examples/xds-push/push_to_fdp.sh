@@ -10,8 +10,7 @@
 # XDS_INPUT                the XDS export (required)
 # XDS_SPARQL               SPARQL endpoint of the FDP, to find datasets again on a rerun (optional)
 # XDS_CONFIG               default examples/xds-push/config.toml
-# XDS_REPORT               default report-<date and time>.csv next to the export; it must not exist yet
-# XDS_DRY_RUN=1            only print the command, without the API key
+# XDS_REPORT               default report-<date and time>-<process id>.csv next to the export; it must not exist yet
 #
 # To update the datasets on a rerun instead of creating them again: add the identifiers of the report to the export as
 # a column, map that column to 'identifier' in the configuration, and run again with XDS_SPARQL set.
@@ -33,7 +32,7 @@ absolute() {
 
 INPUT="$(absolute "$XDS_INPUT")"
 CONFIG="$(absolute "${XDS_CONFIG:-$REPO/examples/xds-push/config.toml}")"
-REPORT="$(absolute "${XDS_REPORT:-$(dirname "$INPUT")/report-$(date +%Y%m%d-%H%M%S).csv}")"
+REPORT="$(absolute "${XDS_REPORT:-$(dirname "$INPUT")/report-$(date +%Y%m%d-%H%M%S)-$$.csv}")"
 
 if [ -e "$REPORT" ]; then
     echo "The report file $REPORT already exists; set XDS_REPORT to another path, or remove it" >&2
@@ -46,10 +45,6 @@ if [ -n "${XDS_SPARQL:-}" ]; then
 fi
 
 cd "$REPO"
-if [ "${XDS_DRY_RUN:-}" = 1 ]; then
-    echo uv run img2catalog -c "$CONFIG" xds --input "$INPUT" map-xds fdp -f "$XDS_FDP" -c "$XDS_CATALOG" --report "$REPORT" "$@"
-    exit 0
-fi
 echo "Pushing to $XDS_FDP; writing the report to $REPORT"
 exec uv run img2catalog -c "$CONFIG" xds --input "$INPUT" map-xds fdp \
     -f "$XDS_FDP" -c "$XDS_CATALOG" --report "$REPORT" "$@"
