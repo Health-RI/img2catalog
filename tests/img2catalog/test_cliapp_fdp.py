@@ -1293,7 +1293,9 @@ def test_report_refuses_a_folder(fdp, isolated_cli_runner, tmp_path):
     assert list(fdp.of_type("dataset")) == []
 
 
-API_KEY_ARGS = ["fdp", "--fdp", FDP_URL, "-s", f"{FDP_URL}/sparql"]
+# An API key is only sent over HTTPS (or to a local FDP)
+API_KEY_FDP_URL = FDP_URL.replace("http://", "https://")
+API_KEY_ARGS = ["fdp", "--fdp", API_KEY_FDP_URL, "-s", f"{FDP_URL}/sparql"]
 
 
 def xds_args(*fdp_args):
@@ -1312,7 +1314,7 @@ def test_api_key_is_used_instead_of_logging_in(fdp, isolated_cli_runner):
     with patch("img2catalog.outputs.fdp.FDPApiKeyClient", return_value=fdp) as api_key_client:
         catalog = existing_catalog(fdp)
         run(isolated_cli_runner, xds_args(*API_KEY_ARGS, "--api-key", "secret", "-c", str(catalog)))
-    api_key_client.assert_called_once_with(FDP_URL, "secret")
+    api_key_client.assert_called_once_with(API_KEY_FDP_URL, "secret")
     assert len(fdp.datasets) == 5
 
 
@@ -1321,7 +1323,7 @@ def test_api_key_from_environment(fdp, isolated_cli_runner):
         catalog = existing_catalog(fdp)
         isolated_cli_runner.env = {"IMG2CATALOG_FDP_API_KEY": "from-env"}
         run(isolated_cli_runner, xds_args(*API_KEY_ARGS, "-c", str(catalog)))
-    api_key_client.assert_called_once_with(FDP_URL, "from-env")
+    api_key_client.assert_called_once_with(API_KEY_FDP_URL, "from-env")
 
 
 @pytest.mark.parametrize(
