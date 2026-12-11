@@ -80,6 +80,14 @@ The Catalog is pushed first, then the Datasets into it, then the Distributions i
 img2catalog xnat --server https://xnat.health-ri.nl map-xnat-hriv2 fdp --fdp "https://fdp-acc.healthdata.nl" -u "albert.einstein@example.com" -p "password" -s "https://sparql-acc.healthdata.nl/repositories/fdp"
 ```
 
+Instead of a username and password, an API key of the FDP can be used, which is sent as Bearer token. Give it with the
+environment variable `IMG2CATALOG_FDP_API_KEY` (preferred, as arguments are visible to other users of the machine) or
+`--api-key`, and not together with `-u` or `-p`. The key is only sent to an HTTPS FDP (or one on this machine):
+
+```sh
+IMG2CATALOG_FDP_API_KEY="<key>" img2catalog xnat --server https://xnat.health-ri.nl map-xnat-hriv2 fdp --fdp "https://fdp-test.healthdata.nl" -c "https://fdp-test.healthdata.nl/catalog/my-catalog"
+```
+
 Which catalog in the FDP is used:
 - With `-c` (or `catalog` in the `[fdp]` configuration), the Datasets are pushed into that existing catalog. Its
   metadata is left as it is, unless `--update-catalog` is given: then it is replaced by the Catalog of the mapping
@@ -296,6 +304,7 @@ The tool can also be configured using environment variables. Here are the enviro
 * IMG2CATALOG_FDP: The FDP server.
 * IMG2CATALOG_FDP_USER: The FDP username.
 * IMG2CATALOG_FDP_PASS: The FDP password.
+* IMG2CATALOG_FDP_API_KEY: The FDP API key, instead of the FDP username and password.
 * IMG2CATALOG_SPARQL_ENDPOINT: The SPARQL endpoint.
 * IMG2CATALOG_SPARQL_USER: The SPARQL endpoint username.
 * IMG2CATALOG_SPARQL_PASS: The SPARQL endpoint password.
