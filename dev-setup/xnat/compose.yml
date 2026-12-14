@@ -1,0 +1,126 @@
+# XNAT 1.9.3.9 with test projects, next to the two FDPs of ../fdp/compose.yml.
+#
+#   docker compose -f dev-setup/xnat/compose.yml up -d
+#
+# starts XNAT, both FDPs and their schemas. xnat-setup finishes XNAT's first-run setup and xnat-populate loads the
+# test projects of fixtures.yaml; both exit when done. XNAT is at http://localhost:8080 (admin / admin).
+# The img2catalog service runs the Docker image of img2catalog; see run_xnat_docker.sh.
+# The same project as ../fdp/compose.yml, whose name an include does not carry over.
+name: img2catalog-dev
+
+include:
+    - ../fdp/compose.yml
+
+services:
+    xnat-nginx:
+        image: nginx:alpine
+        restart: unless-stopped
+        ports:
+            - 8080:8080
+        volumes:
+            - ./nginx.conf:/etc/nginx/nginx.conf:ro
+        depends_on:
+            - xnat
+
+    xnat-db:
+        image: postgres:15.4-alpine
+        restart: unless-stopped
+        environment:
+            POSTGRES_USER: xnat
+            POSTGRES_PASSWORD: xnat-super-secret-password
+            PGDATA: /var/lib/postgresql/data
+        volumes:
+            - xnat-db-data:/var/lib/postgresql/data
+        healthcheck:
+            test: [ "CMD-SHELL", "pg_isready -U xnat -d xnat" ]
+            interval: 5s
+            timeout: 5s
+            retries: 30
+
+    xnat:
+        image: registry.gitlab.com/radiology/infrastructure/docker-images/xnat:1.9.3.9
+        # Fixed, because xnat-setup creates the data directories in and restarts this container by name
+        container_name: img2catalog-dev-xnat
+        platform: linux/amd64
+        restart: unless-stopped
+        environment:
+            XNAT_DATA: /xnatdata/
+            XNAT_HOME: /xnatdata/home
+            XNAT_DB_HOST: xnat-db
+            XNAT_DB_NAME: xnat
+            XNAT_DB_USERNAME: xnat
+            XNAT_DB_PASSWORD: xnat-super-secret-password
+            JAVA_OPTS: "-Xms2g -Xmx4g"
+        volumes:
+            - xnat-data:/xnatdata/
+        depends_on:
+            xnat-db:
+                condition: service_healthy
+
+    # Finishes XNAT's first-run setup (admin password, data paths) and exits once the REST API answers
+    xnat-setup:
+        build: ./setup
+        environment:
+            XNAT_URL: http://xnat-nginx:8080
+            XNAT_CONTAINER: img2catalog-dev-xnat
+            DB_HOST: xnat-db
+            DB_NAME: xnat
+            DB_USER: xnat
+            DB_PASSWORD: xnat-super-secret-password
+            ADMIN_PASSWORD: admin
+            SITE_URL: http://localhost:8080
+        volumes:
+            # To create the data directories in, and restart, the XNAT container
+            - /var/run/docker.sock:/var/run/docker.sock
+        depends_on:
+            xnat-db:
+                condition: service_healthy
+            xnat-nginx:
+                condition: service_started
+
+    # Creates the test projects of fixtures.yaml and the Health-RI custom form, and fills in the form; then exits
+    xnat-populate:
+        build: ./setup
+        command: [ "python", "populate.py" ]
+        environment:
+            XNAT_URL: http://xnat-nginx:8080
+            ADMIN_USERNAME: admin
+            ADMIN_PASSWORD: admin
+            FIXTURES: /fixtures/fixtures.yaml
+            FORM: /fixtures/health-ri-v2.0.2-dataset.json
+        volumes:
+            - ./fixtures.yaml:/fixtures/fixtures.yaml:ro
+            - ../../ext/xnat_custom_forms/health-ri-v2.0.2-dataset.json:/fixtures/health-ri-v2.0.2-dataset.json:ro
+        depends_on:
+            xnat-setup:
+                condition: service_completed_successfully
+
+    # Gives the img2catalog container the same localhost URLs as the host: XNAT and the FDPs mint URIs on localhost,
+    # so img2catalog has to reach them there
+    localhost-proxy:
+        image: alpine/socat:1.8.0.3
+        entrypoint: [ "/bin/sh", "-c" ]
+        command:
+            - >-
+                socat TCP-LISTEN:8080,fork,reuseaddr TCP:xnat-nginx:8080 &
+                socat TCP-LISTEN:8081,fork,reuseaddr TCP:fdp-client-v203:80 &
+                socat TCP-LISTEN:8082,fork,reuseaddr TCP:fdp-client-v210:80 &
+                socat TCP-LISTEN:7201,fork,reuseaddr TCP:graphdb-v203:7200 &
+                socat TCP-LISTEN:7202,fork,reuseaddr TCP:graphdb-v210:7200 &
+                wait
+        profiles: [ img2catalog ]
+
+    # The Docker image of img2catalog, built from this repository. Not started by `up`; run_xnat_docker.sh runs it with
+    # `docker compose run`. The configuration is the one run_xnat_docker.sh writes to dev-setup/.state/.
+    img2catalog:
+        build: ../..
+        network_mode: service:localhost-proxy
+        volumes:
+            - ../.state:/state:ro
+        depends_on:
+            - localhost-proxy
+        profiles: [ img2catalog ]
+
+volumes:
+    xnat-db-data:
+    xnat-data:

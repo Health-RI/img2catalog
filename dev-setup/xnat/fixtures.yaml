@@ -1,0 +1,33 @@
+# Test projects for img2catalog: metadata only, no imaging data.
+#
+# One project per combination of
+#   - accessibility: public, protected, private
+#   - keyword: with the opt-in keyword of img2catalog-test-config.toml (healthdata_catalog) or without it
+#   - form: the Health-RI custom form filled in or not
+# img2catalog harvests the public and protected projects with the keyword: the four *_KW_* projects that are not
+# private. check_fdp.py checks this, and the values below, in the FDP.
+#
+# form: true fills in the form with the values of populate.py (form_values), which are derived from the project ID.
+
+pi: &pi
+    pi_firstname: Ada
+    pi_lastname: Lovelace
+    pi_title: Dr.
+    pi_institution: Health-RI test institution
+
+projects:
+    # Harvested
+    - { id: PUB_KW_FORM, accessibility: public, keywords: [healthdata_catalog, mri], form: true, <<: *pi }
+    - { id: PUB_KW_NOFORM, accessibility: public, keywords: [healthdata_catalog], form: false, <<: *pi }
+    - { id: PROT_KW_FORM, accessibility: protected, keywords: [healthdata_catalog], form: true, <<: *pi }
+    - { id: PROT_KW_NOFORM, accessibility: protected, keywords: [healthdata_catalog, ct], form: false, <<: *pi }
+    # Not harvested: no opt-in keyword
+    - { id: PUB_NOKW_FORM, accessibility: public, keywords: [mri], form: true, <<: *pi }
+    - { id: PUB_NOKW_NOFORM, accessibility: public, keywords: [], form: false, <<: *pi }
+    - { id: PROT_NOKW_FORM, accessibility: protected, keywords: [ct], form: true, <<: *pi }
+    - { id: PROT_NOKW_NOFORM, accessibility: protected, keywords: [], form: false, <<: *pi }
+    # Not harvested: private
+    - { id: PRIV_KW_FORM, accessibility: private, keywords: [healthdata_catalog], form: true, <<: *pi }
+    - { id: PRIV_KW_NOFORM, accessibility: private, keywords: [healthdata_catalog], form: false, <<: *pi }
+    - { id: PRIV_NOKW_FORM, accessibility: private, keywords: [mri], form: true, <<: *pi }
+    - { id: PRIV_NOKW_NOFORM, accessibility: private, keywords: [], form: false, <<: *pi }
