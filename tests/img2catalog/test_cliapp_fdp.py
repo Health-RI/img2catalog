@@ -17,12 +17,13 @@ from fairclient.utils import rewrite_graph_subject
 from rdflib import DCAT, DCTERMS, RDF, BNode, Graph, Literal, Namespace, URIRef
 
 from img2catalog.cli_app import cli_click
+from img2catalog.const import FDP_PASS_ENV
 
 from .outputs.fake_fdp import FDP_ROOT, FDP_URL, FakeFDP, FakeSPARQLEndpoint
 
 EXAMPLES = pathlib.Path(__file__).parents[2] / "examples"
 VCARD = Namespace("http://www.w3.org/2006/vcard/ns#")
-FDP_ARGS = ["fdp", "--fdp", FDP_URL, "-u", "user", "-p", "password", "-s", f"{FDP_URL}/sparql"]
+FDP_ARGS = ["fdp", "--fdp", FDP_URL, "-u", "user", "-s", f"{FDP_URL}/sparql"]
 
 # The SPARQL parser of rdflib, used by the fake FDP, uses deprecated pyparsing functions
 pytestmark = [
@@ -32,8 +33,9 @@ pytestmark = [
 
 
 @pytest.fixture
-def fdp():
+def fdp(monkeypatch):
     """A simulated FDP, which the FDP output of the CLI logs in to and queries."""
+    monkeypatch.setenv(FDP_PASS_ENV, "password")
     fake = FakeFDP()
 
     def sparql_client(endpoint):
@@ -326,7 +328,7 @@ def test_push_without_catalog_and_sparql_warns_about_new_catalogs(
     fdp, default_ega_dataset, isolated_cli_runner, caplog
 ):
     args = ["-c", str(EXAMPLES / "ega" / "example_config.toml"), "ega", "-a", "EGAD00001005083", "map-ega-hriv2"]
-    fdp_args = ["fdp", "--fdp", FDP_URL, "-u", "user", "-p", "password"]
+    fdp_args = ["fdp", "--fdp", FDP_URL, "-u", "user"]
 
     with patch("img2catalog.cli_app.fetch_ega_datasets", return_value=[default_ega_dataset]):
         run(isolated_cli_runner, args + fdp_args)
