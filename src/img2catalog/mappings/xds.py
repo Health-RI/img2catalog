@@ -227,7 +227,7 @@ def _map_row(row: Series, config: Dict) -> HRIDataset:
     # CSV FIELDS: the columns that the user mapped to the same property are not read, they take precedence
     for property_name, column in CSV_NUMBER_COLUMNS.items():
         if property_name not in mapped_properties:
-            properties[property_name] = int(row[column])
+            properties[property_name] = row[column]
     # What the user mapped from the CSV file takes precedence over the above, which is the configuration and defaults
     properties.update(mapped_properties)
 
