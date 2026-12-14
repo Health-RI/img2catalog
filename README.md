@@ -42,14 +42,16 @@ Set `CRON_SCHEDULE` to a standard [cron expression](https://en.wikipedia.org/wik
 ```sh
 docker run \
   -e CRON_SCHEDULE="0 2 * * *" \
-  -e FDP_PASS="password" \
+  --env-file /path/to/img2catalog.env \
   -v "/path/to/examples:/examples:ro" \
   ghcr.io/health-ri/img2catalog:latest \
   --config /examples/xds/example_config.toml xnat --server https://xnat.health-ri.nl map-xnat-hriv2 fdp --fdp "https://fdp.example.com" -u "user" -c "https://fdp.example.com/catalog/my-catalog"
 ```
 
 A scheduled run has no terminal to prompt for passwords, so set them with environment variables (see
-[Passwords](#passwords)).
+[Passwords](#passwords)). Put them in a file that only you can read, such as `/path/to/img2catalog.env` with the line
+`FDP_PASS=...`, and pass it with `--env-file`: a password typed in the `docker run` command is saved in your shell
+history.
 
 ## Usage
 
@@ -276,8 +278,9 @@ The FDP, SPARQL and EGA variables can also be set with the `IMG2CATALOG_` prefix
 in earlier versions. When both are set, the prefixed variable is used.
 
 The variables can also be put in a `.env` file (one `KEY=value` per line) in the directory where you run `img2catalog`.
-Variables that are already set in the environment take precedence over the `.env` file. Keep it out of version control,
-as it holds your passwords.
+Variables that are already set in the environment take precedence over the `.env` file, also when the `.env` file
+sets the same variable with or without the `IMG2CATALOG_` prefix. Keep it out of version control, as it holds your
+passwords.
 
 Commandline arguments take precedence over environment variables. For XNAT, environment variables take
 precedence over `.netrc` login.
@@ -301,9 +304,11 @@ For each password, `img2catalog`:
 1. uses the environment variable, when it is set: `FDP_PASS` (FDP), `SPARQL_PASS` (SPARQL,
    only when a SPARQL username is given) or `XNAT_PASS` (XNAT);
 2. otherwise, for XNAT, uses the `.netrc` login;
-3. otherwise, when it runs in a terminal, prompts for the password; what you type is not shown;
+3. otherwise, when it runs in a terminal, prompts for the password; what you type is not shown. This also works when
+   stdin is redirected from a file or pipe;
 4. otherwise (no terminal, e.g. a scheduled Docker run with `CRON_SCHEDULE`), stops with an error that names the
-   environment variable to set.
+   environment variable to set. For the FDP and SPARQL passwords this happens before the input runs, so nothing is
+   extracted.
 
 ## Inclusion and exclusion of projects
 

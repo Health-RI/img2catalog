@@ -1,4 +1,6 @@
+import os
 import pathlib
+import sys
 import uuid
 from unittest.mock import ANY, MagicMock, Mock, patch
 
@@ -6,7 +8,7 @@ import pandas as pd
 import pytest
 from rdflib import DCAT, DCTERMS, RDF, Graph, URIRef
 
-from img2catalog.cli_app import cli_click, load_img2catalog_configuration
+from img2catalog.cli_app import _is_terminal, cli_click, load_img2catalog_configuration
 from img2catalog.const import (
     FDP_PASS_ENV,
     FDP_PASS_SHORT_ENV,
@@ -854,3 +856,139 @@ def test_environment_takes_precedence_over_dotenv(
 
     assert result.exit_code == 0, result.output
     mock_fdp_client.assert_called_once_with("http://fdp.example.com", "userFDP", "environmentPass")
+
+
+@patch("xnat.connect")
+def test_xnat_password_missing_is_reported_before_connecting(connect, isolated_cli_runner, monkeypatch, tmp_path):
+    """Without a terminal, password and .netrc login, xnatpy is not called, as its prompt could wait forever."""
+    monkeypatch.delenv(XNAT_PASS_ENV, raising=False)
+    monkeypatch.setenv("NETRC", str(tmp_path / "missing_netrc"))
+
+    result = isolated_cli_runner.invoke(
+        cli_click, ["xnat", "-s", "http://example.com", "-u", "user", "map-xnat-hriv2", "rdf"]
+    )
+
+    assert result.exit_code == 1
+    assert f"No XNAT password for user 'user': set {XNAT_PASS_ENV} or add a .netrc login" in result.output
+    connect.assert_not_called()
+
+
+@patch("xnat.connect")
+def test_xnat_netrc_login_is_used_without_terminal(connect, isolated_cli_runner, monkeypatch, tmp_path):
+    """With a .netrc login of the user, xnatpy is called, as it uses that login instead of prompting."""
+    monkeypatch.delenv(XNAT_PASS_ENV, raising=False)
+    netrc_file = tmp_path / "netrc"
+    netrc_file.write_text("machine example.com login user password netrcPass\n", encoding="utf-8")
+    netrc_file.chmod(0o600)
+    monkeypatch.setenv("NETRC", str(netrc_file))
+
+    isolated_cli_runner.invoke(cli_click, ["xnat", "-s", "http://example.com", "-u", "user", "map-xnat-hriv2", "rdf"])
+
+    connect.assert_called_once_with(server="http://example.com", user="user", password=None)
+
+
+@patch("img2catalog.cli_app.FDPOutput")
+@patch("xnat.connect")
+def test_fdp_password_missing_is_reported_before_the_input_runs(
+    connect, mock_fdp_output, isolated_cli_runner, monkeypatch
+):
+    """Without a terminal, a missing FDP password stops the run before the input connects to XNAT."""
+    _clear_env(monkeypatch, FDP_PASS_ENV, FDP_PASS_SHORT_ENV)
+
+    result = isolated_cli_runner.invoke(cli_click, [*XNAT_ARGS, *FDP_ARGS])
+
+    assert result.exit_code == 1
+    assert f"No FDP password: set {FDP_PASS_SHORT_ENV}" in result.output
+    connect.assert_not_called()
+
+
+@patch("img2catalog.cli_app.FDPOutput")
+@patch("xnat.connect")
+def test_sparql_password_missing_is_reported_before_the_input_runs(
+    connect, mock_fdp_output, isolated_cli_runner, monkeypatch
+):
+    """Without a terminal, a missing SPARQL password stops the run before the input connects to XNAT."""
+    monkeypatch.setenv(FDP_PASS_ENV, "passwordFDP")
+    _clear_env(monkeypatch, SPARQL_PASS_ENV, SPARQL_PASS_SHORT_ENV)
+    sparql_args = ["-s", "https://sparql.example.com", "--sparql-username", "userSPARQL"]
+
+    result = isolated_cli_runner.invoke(cli_click, [*XNAT_ARGS, *FDP_ARGS, *sparql_args])
+
+    assert result.exit_code == 1
+    assert "No SPARQL password for user 'userSPARQL'" in result.output
+    connect.assert_not_called()
+
+
+@patch("fairclient.fdpclient.FDPClient.__init__", return_value=None)
+@patch("img2catalog.cli_app.FDPOutput.push_to_fdp")
+@patch("xnat.connect")
+def test_environment_takes_precedence_over_prefixed_alias_in_dotenv(
+    connect, mock_push, mock_fdp_client, isolated_cli_runner, monkeypatch
+):
+    """A short name set in the environment is not overridden by its prefixed alias in the .env file."""
+    monkeypatch.setenv(FDP_PASS_SHORT_ENV, "environmentPass")
+    monkeypatch.setenv(FDP_PASS_ENV, "")
+    pathlib.Path(".env").write_text(f"{FDP_PASS_ENV}=dotenvPass\n", encoding="utf-8")
+
+    result = isolated_cli_runner.invoke(cli_click, [*XNAT_ARGS, *FDP_ARGS])
+
+    assert result.exit_code == 0, result.output
+    mock_fdp_client.assert_called_once_with("http://fdp.example.com", "userFDP", "environmentPass")
+
+
+@patch("fairclient.fdpclient.FDPClient.__init__", return_value=None)
+@patch("img2catalog.cli_app.FDPOutput.push_to_fdp")
+@patch("xnat.connect")
+def test_unreadable_dotenv_is_skipped_with_a_warning(
+    connect, mock_push, mock_fdp_client, isolated_cli_runner, monkeypatch
+):
+    """A .env file that is not UTF-8 is skipped with a warning instead of stopping with a traceback."""
+    monkeypatch.setenv(FDP_PASS_ENV, "environmentPass")
+    pathlib.Path(".env").write_bytes(b"FDP_USER=\xff\xfe\n")
+
+    result = isolated_cli_runner.invoke(cli_click, [*XNAT_ARGS, *FDP_ARGS])
+
+    assert result.exit_code == 0, result.output
+    assert "Warning: skipping" in result.output
+    mock_fdp_client.assert_called_once_with("http://fdp.example.com", "userFDP", "environmentPass")
+
+
+@patch("fairclient.fdpclient.FDPClient.__init__", return_value=None)
+@patch("img2catalog.cli_app.FDPOutput.push_to_fdp")
+@patch("xnat.connect")
+def test_dotenv_values_do_not_leak_into_later_runs(
+    connect, mock_push, mock_fdp_client, isolated_cli_runner, monkeypatch, tmp_path
+):
+    """The values of a .env file are removed after the run, so a run from another directory uses its own .env file."""
+    _clear_env(monkeypatch, FDP_PASS_ENV, FDP_PASS_SHORT_ENV)
+    first, second = tmp_path / "first", tmp_path / "second"
+    for directory, password in ((first, "firstPass"), (second, "secondPass")):
+        directory.mkdir()
+        (directory / ".env").write_text(f"{FDP_PASS_SHORT_ENV}={password}\n", encoding="utf-8")
+
+    for directory in (first, second):
+        monkeypatch.chdir(directory)
+        result = isolated_cli_runner.invoke(cli_click, [*XNAT_ARGS, *FDP_ARGS])
+        assert result.exit_code == 0, result.output
+
+    assert [c.args[2] for c in mock_fdp_client.call_args_list] == ["firstPass", "secondPass"]
+    assert FDP_PASS_SHORT_ENV not in os.environ
+
+
+def test_is_terminal_with_redirected_stdin_uses_the_controlling_terminal(monkeypatch):
+    """With stdin redirected, a controlling terminal still allows the hidden prompt."""
+    monkeypatch.setattr("sys.stdin", sys.__stdin__)
+    monkeypatch.setattr("sys.platform", "linux")
+    monkeypatch.setattr("os.open", Mock(return_value=99), raising=False)
+    monkeypatch.setattr("os.close", Mock())
+
+    assert _is_terminal() is True
+
+
+def test_is_terminal_without_controlling_terminal(monkeypatch):
+    """Without a controlling terminal (e.g. a detached Docker run), there is no prompt."""
+    monkeypatch.setattr("sys.stdin", sys.__stdin__)
+    monkeypatch.setattr("sys.platform", "linux")
+    monkeypatch.setattr("os.open", Mock(side_effect=OSError), raising=False)
+
+    assert _is_terminal() is False

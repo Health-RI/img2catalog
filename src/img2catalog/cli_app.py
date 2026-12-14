@@ -1,10 +1,12 @@
 import ctypes
 import logging
+import netrc
 import os
 import sys
 import uuid
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
+from urllib.parse import urlparse
 
 import click
 import xnat
@@ -87,13 +89,29 @@ def __connect_xnat(server: str, username: Optional[str]) -> XNATSession:
 
     logger.debug("Connecting to server %s using username %s", server, username)
 
+    password = os.environ.get(XNAT_PASS_ENV) or None
+    if username and not password and not _has_netrc_login(server, username) and not _is_terminal():
+        # xnatpy would prompt for the password, which waits forever on Windows when stdin is the NUL device
+        raise click.ClickException(_no_xnat_password_message(username))
     try:
-        return xnat.connect(server=server, user=username, password=os.environ.get(XNAT_PASS_ENV) or None)
+        return xnat.connect(server=server, user=username, password=password)
     except EOFError as e:
         # getpass raises EOFError when there is no terminal to prompt for the password, e.g. a scheduled Docker run
-        raise click.ClickException(
-            f"No XNAT password for user '{username}': set {XNAT_PASS_ENV} or add a .netrc login"
-        ) from e
+        raise click.ClickException(_no_xnat_password_message(username)) from e
+
+
+def _no_xnat_password_message(username: str) -> str:
+    return f"No XNAT password for user '{username}': set {XNAT_PASS_ENV} or add a .netrc login"
+
+
+def _has_netrc_login(server: str, username: str) -> bool:
+    """Whether the netrc file has a login of the user for the server, which xnatpy uses instead of prompting"""
+    netrc_file = os.environ.get("NETRC") or Path.home() / ("_netrc" if os.name == "nt" else ".netrc")
+    try:
+        login = netrc.netrc(netrc_file).authenticators(urlparse(server).netloc)
+    except (OSError, netrc.NetrcParseError):
+        return False
+    return login is not None and login[0] == username and bool(login[2])
 
 
 # Password arguments that were removed, as a password on the command line is saved in the shell history
@@ -115,14 +133,46 @@ def _find_removed_password_argument(args: Sequence[str]) -> Optional[str]:
     return None
 
 
-def _load_dotenv(path: Path) -> None:
+# Environment variables that set the same value. A variable of the .env file is not loaded when one of its aliases is
+# set in the environment, so the .env file cannot override the environment through the name that takes precedence.
+_ENV_ALIASES = (
+    (XNATPY_HOST_ENV, XNAT_HOST_ENV),
+    (FDP_SERVER_ENV, FDP_SERVER_SHORT_ENV),
+    (FDP_USER_ENV, FDP_USER_SHORT_ENV),
+    (FDP_PASS_ENV, FDP_PASS_SHORT_ENV),
+    (SPARQL_ENV, SPARQL_SHORT_ENV),
+    (SPARQL_USER_ENV, SPARQL_USER_SHORT_ENV),
+    (SPARQL_PASS_ENV, SPARQL_PASS_SHORT_ENV),
+    (EGA_API_URL_ENV, EGA_API_URL_SHORT_ENV),
+)
+
+
+def _aliases(key: str) -> Sequence[str]:
+    """The environment variable and the variables that set the same value"""
+    for group in _ENV_ALIASES:
+        if key in group:
+            return group
+    return (key,)
+
+
+def _load_dotenv(path: Path) -> Dict[str, Optional[str]]:
     """Set the variables of a .env file (KEY=value lines) that are not set in the environment yet.
 
-    Variables set in the environment take precedence, so the .env file only fills in what is missing.
+    Variables set in the environment take precedence, also over their aliases in the .env file, so the .env file only
+    fills in what is missing. A .env file that cannot be read is skipped with a warning.
+
+    Returns the variables that were set, with their value from before, so they can be restored after the run.
     """
     if not path.is_file():
-        return
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        return {}
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        click.echo(f"Warning: skipping {path}, it cannot be read: {e}", err=True)
+        return {}
+    in_environment = {key for key, value in os.environ.items() if value}
+    previous: Dict[str, Optional[str]] = {}
+    for raw_line in text.splitlines():
         line = raw_line.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
@@ -133,7 +183,18 @@ def _load_dotenv(path: Path) -> None:
             if len(value) > 1 and value.startswith(quote) and value.endswith(quote):
                 value = value[1:-1]
                 break
-        if key and value and not os.environ.get(key):
+        if key and value and not any(alias in in_environment for alias in _aliases(key)):
+            previous.setdefault(key, os.environ.get(key))
+            os.environ[key] = value
+    return previous
+
+
+def _restore_environment(previous: Dict[str, Optional[str]]) -> None:
+    """Undo _load_dotenv, so a later run in the same process does not take the loaded values for the environment"""
+    for key, value in previous.items():
+        if value is None:
+            os.environ.pop(key, None)
+        else:
             os.environ[key] = value
 
 
@@ -146,10 +207,15 @@ class Img2CatalogGroup(click.Group):
 
     def main(self, *args, **kwargs):
         # Before the options are parsed, as they are read from the environment variables
-        _load_dotenv(Path.cwd() / ".env")
-        return super().main(*args, **kwargs)
+        previous = _load_dotenv(Path.cwd() / ".env")
+        try:
+            return super().main(*args, **kwargs)
+        finally:
+            _restore_environment(previous)
 
     def parse_args(self, ctx: click.Context, args: List[str]) -> List[str]:
+        if ctx.resilient_parsing:
+            return super().parse_args(ctx, args)
         removed = _find_removed_password_argument(args)
         if removed:
             raise click.UsageError(
@@ -158,26 +224,96 @@ class Img2CatalogGroup(click.Group):
                 "password.",
                 ctx=ctx,
             )
+        _check_output_passwords(_resolve_leaf_context(self, ctx.info_name, args))
         return super().parse_args(ctx, args)
 
 
+def _remaining_args(ctx: click.Context) -> List[str]:
+    # Click 8.2 renamed protected_args to _protected_args, and deprecated the old name
+    protected = ctx._protected_args if hasattr(ctx, "_protected_args") else ctx.protected_args  # noqa: SLF001
+    return [*protected, *ctx.args]
+
+
+def _resolve_leaf_context(group: click.Group, info_name: Optional[str], args: Sequence[str]) -> Optional[click.Context]:
+    """Parse the arguments, without running any command, and return the context of the last command, or None
+
+    Used to check the options of the output before the input runs. Invalid arguments give None; they are reported
+    when the arguments are parsed for the run.
+    """
+    try:
+        ctx = group.make_context(info_name, list(args), resilient_parsing=True)
+        remaining = _remaining_args(ctx)
+        while remaining and isinstance(ctx.command, click.Group):
+            name, command, remaining = ctx.command.resolve_command(ctx, remaining)
+            if command is None:
+                break
+            ctx = command.make_context(name, remaining, parent=ctx, resilient_parsing=True)
+            remaining = _remaining_args(ctx)
+        return ctx
+    except click.ClickException:
+        return None
+
+
+def _check_output_passwords(ctx: Optional[click.Context]) -> None:
+    """Stop before the input runs when the FDP output needs a password that is not set and cannot be prompted for"""
+    if ctx is None or ctx.command is not output_fdp or _is_terminal():
+        return
+    if not _env_password([FDP_PASS_ENV, FDP_PASS_SHORT_ENV]):
+        raise click.ClickException(_NO_FDP_PASSWORD)
+    sparql_username = ctx.params.get("sparql_username")
+    if ctx.params.get("sparql") and sparql_username and not _env_password([SPARQL_PASS_ENV, SPARQL_PASS_SHORT_ENV]):
+        raise click.ClickException(_no_sparql_password_message(sparql_username))
+
+
 def _is_terminal() -> bool:
-    """Whether img2catalog runs in a terminal, so the user can be prompted"""
-    if not sys.stdin.isatty():
-        return False
+    """Whether there is a terminal to prompt the user for a password without showing it
+
+    The hidden prompt reads from the terminal itself, not from stdin, so a run with stdin redirected from a file or
+    pipe can still be prompted. When stdin was replaced within Python (such as by Click's test runner), the prompt reads
+    from stdin instead.
+    """
+    if sys.stdin is not sys.__stdin__:
+        return sys.stdin.isatty()
     if sys.platform == "win32":
-        # On Windows the NUL device also counts as a TTY, while only a console can be prompted
-        handle = msvcrt.get_osfhandle(sys.stdin.fileno())
-        return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(ctypes.c_ulong())))
+        # The prompt reads from the console; a run without one (such as a scheduled task) cannot be prompted
+        try:
+            with open("CONIN$", "rb") as console:  # noqa: PTH123
+                handle = msvcrt.get_osfhandle(console.fileno())
+                return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(ctypes.c_ulong())))
+        except OSError:
+            return False
+    # The prompt reads from the controlling terminal, which a scheduled or detached (Docker) run does not have
+    try:
+        os.close(os.open("/dev/tty", os.O_RDWR | getattr(os, "O_NOCTTY", 0)))
+    except OSError:
+        return False
     return True
 
 
-def _get_password(env_names: Sequence[str], prompt: str) -> Optional[str]:
-    """Return the password from the first environment variable set, else prompt for it in a terminal, else None"""
+_NO_FDP_PASSWORD = f"No FDP password: set {FDP_PASS_SHORT_ENV}, or run img2catalog in a terminal to be prompted for it"
+
+
+def _no_sparql_password_message(sparql_username: str) -> str:
+    return (
+        f"No SPARQL password for user '{sparql_username}': set {SPARQL_PASS_SHORT_ENV}, or run img2catalog in a "
+        "terminal to be prompted for it"
+    )
+
+
+def _env_password(env_names: Sequence[str]) -> Optional[str]:
+    """Return the password from the first environment variable set, else None"""
     for env_name in env_names:
         password = os.environ.get(env_name)
         if password:
             return password
+    return None
+
+
+def _get_password(env_names: Sequence[str], prompt: str) -> Optional[str]:
+    """Return the password from the first environment variable set, else prompt for it in a terminal, else None"""
+    password = _env_password(env_names)
+    if password:
+        return password
     if _is_terminal():
         return click.prompt(prompt, hide_input=True)
     return None
@@ -413,17 +549,12 @@ def output_fdp(
 
     password = _get_password([FDP_PASS_ENV, FDP_PASS_SHORT_ENV], "FDP password")
     if not password:
-        raise click.ClickException(
-            f"No FDP password: set {FDP_PASS_SHORT_ENV}, or run img2catalog in a terminal to be prompted for it"
-        )
+        raise click.ClickException(_NO_FDP_PASSWORD)
     sparql_password = None
     if sparql and sparql_username:
         sparql_password = _get_password([SPARQL_PASS_ENV, SPARQL_PASS_SHORT_ENV], "SPARQL password")
         if not sparql_password:
-            raise click.ClickException(
-                f"No SPARQL password for user '{sparql_username}': set {SPARQL_PASS_SHORT_ENV}, or run img2catalog "
-                "in a terminal to be prompted for it"
-            )
+            raise click.ClickException(_no_sparql_password_message(sparql_username))
 
     if identifier_from_fdp and "identifier" in (config.get("xds", {}).get("column_mapping") or {}).values():
         logger.warning(
