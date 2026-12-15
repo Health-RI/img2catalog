@@ -6,8 +6,8 @@ Reads fixtures.yaml and, for every project:
 - fills in the Health-RI custom form when the fixture says `form: true`.
 
 The custom form (ext/xnat_custom_forms/health-ri-v2.0.2-dataset.json) is registered site-wide for projects first.
-XNAT gives the form its UUID; img2catalog finds the form data of a project by that UUID (dataset_form_id), so the run
-scripts look it up by the form title.
+XNAT gives the form its UUID; img2catalog finds the form data of a project by that UUID (dataset_form_id), so look it
+up in XNAT (Administer > Custom Forms) and put it in your img2catalog configuration.
 
 Safe to rerun: existing projects and the existing form are reused. Changes to the name, description, PI or keywords of
 a fixture need a fresh XNAT (`docker compose ... down -v`). Runs as the xnat-populate compose service.
@@ -53,10 +53,7 @@ def project_name(project_id: str) -> str:
 
 
 def form_values(project_id: str) -> dict[str, Any]:
-    """The values filled in on the Health-RI form of a project; check_fdp.py expects the same values in the FDP.
-
-    They differ from the fallbacks in img2catalog-test-config.toml, so the FDP shows which of the two was used.
-    """
+    """The values filled in on the Health-RI form of a project, derived from its ID."""
     return {
         "identifier": f"form-{project_id}",
         "access_rights": "http://publications.europa.eu/resource/authority/access-right/PUBLIC",

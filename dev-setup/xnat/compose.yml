@@ -4,7 +4,6 @@
 #
 # starts XNAT, both FDPs and their schemas. xnat-setup finishes XNAT's first-run setup and xnat-populate loads the
 # test projects of fixtures.yaml; both exit when done. XNAT is at http://localhost:8080 (admin / admin).
-# The img2catalog service runs the Docker image of img2catalog; see run_xnat_docker.sh.
 # The same project as ../fdp/compose.yml, whose name an include does not carry over.
 name: img2catalog-dev
 
@@ -89,37 +88,11 @@ services:
             FIXTURES: /fixtures/fixtures.yaml
             FORM: /fixtures/health-ri-v2.0.2-dataset.json
         volumes:
-            - ./fixtures.yaml:/fixtures/fixtures.yaml:ro
+            - ./setup/fixtures.yaml:/fixtures/fixtures.yaml:ro
             - ../../ext/xnat_custom_forms/health-ri-v2.0.2-dataset.json:/fixtures/health-ri-v2.0.2-dataset.json:ro
         depends_on:
             xnat-setup:
                 condition: service_completed_successfully
-
-    # Gives the img2catalog container the same localhost URLs as the host: XNAT and the FDPs mint URIs on localhost,
-    # so img2catalog has to reach them there
-    localhost-proxy:
-        image: alpine/socat:1.8.0.3
-        entrypoint: [ "/bin/sh", "-c" ]
-        command:
-            - >-
-                socat TCP-LISTEN:8080,fork,reuseaddr TCP:xnat-nginx:8080 &
-                socat TCP-LISTEN:8081,fork,reuseaddr TCP:fdp-client-v203:80 &
-                socat TCP-LISTEN:8082,fork,reuseaddr TCP:fdp-client-v210:80 &
-                socat TCP-LISTEN:7201,fork,reuseaddr TCP:graphdb-v203:7200 &
-                socat TCP-LISTEN:7202,fork,reuseaddr TCP:graphdb-v210:7200 &
-                wait
-        profiles: [ img2catalog ]
-
-    # The Docker image of img2catalog, built from this repository. Not started by `up`; run_xnat_docker.sh runs it with
-    # `docker compose run`. The configuration is the one run_xnat_docker.sh writes to dev-setup/.state/.
-    img2catalog:
-        build: ../..
-        network_mode: service:localhost-proxy
-        volumes:
-            - ../.state:/state:ro
-        depends_on:
-            - localhost-proxy
-        profiles: [ img2catalog ]
 
 volumes:
     xnat-db-data:

@@ -2,10 +2,10 @@
 #
 # One project per combination of
 #   - accessibility: public, protected, private
-#   - keyword: with the opt-in keyword of img2catalog-test-config.toml (healthdata_catalog) or without it
+#   - keyword: with the opt-in keyword healthdata_catalog or without it
 #   - form: the Health-RI custom form filled in or not
-# img2catalog harvests the public and protected projects with the keyword: the four *_KW_* projects that are not
-# private. check_fdp.py checks this, and the values below, in the FDP.
+# With optin = "healthdata_catalog", img2catalog harvests the public and protected projects with the keyword: the four
+# *_KW_* projects that are not private.
 #
 # form: true fills in the form with the values of populate.py (form_values), which are derived from the project ID.
 
