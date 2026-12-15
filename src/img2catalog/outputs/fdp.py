@@ -17,6 +17,22 @@ from SPARQLWrapper.SPARQLExceptions import Unauthorized
 
 logger = logging.getLogger(__name__)
 
+
+class FDPApiKeyClient(FDPClient):
+    """An FDP client that authenticates with an API key, which the FDP accepts as a Bearer token, instead of logging in
+    with a username and password."""
+
+    def __init__(self, base_url: str, api_key: str):
+        super().__init__(base_url, "", api_key)
+
+    def login_fdp(self, username: str, password: str, timeout: float = 60) -> str:  # noqa: ARG002
+        """Does not log in: the API key (given as the password) is the token."""
+        return password
+
+
+# FDP hosts on this machine, to which an API key can be sent without HTTPS
+LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1")
+
 FDP_O = Namespace("https://w3id.org/fdp/fdp-o#")
 LDP = Namespace("http://www.w3.org/ns/ldp#")
 
@@ -52,6 +68,10 @@ class FDPSPARQLAuthError(FDPError):
 
 class FDPSPARQLInsecureError(FDPError):
     """SPARQL credentials were given for an endpoint without HTTPS, where Basic auth would send them in clear text."""
+
+
+class FDPApiKeyInsecureError(FDPError):
+    """An API key was given for an FDP without HTTPS, where the Bearer token would be sent in clear text."""
 
 
 class FDPRecordOriginError(FDPError):
@@ -240,10 +260,10 @@ class FDPOutput:
         Dictionary containing the contents of the configuration
     fdp : str
         URL to the FDP to push to
-    fdp_username: str
-        Username for the FDP to push to
-    fdp_password: str
-        Password for the FDP to push to
+    fdp_username: Union[str, None]
+        Username for the FDP to push to. Not used with fdp_api_key.
+    fdp_password: Union[str, None]
+        Password for the FDP to push to. Not used with fdp_api_key.
     catalog_uri: Union[str, None]
         URI of an existing catalog in the FDP to push the Datasets to. Without it, the mapped Catalog is found in the
         FDP by its title, or created.
@@ -261,6 +281,8 @@ class FDPOutput:
         Set the identifier of every Dataset that is created in the FDP to its URI in the FDP. The URI is only known once
         the FDP has created the record, so the record is updated right after. Datasets that are updated are left as
         they are.
+    fdp_api_key: Union[str, None]
+        API key of the FDP, sent as Bearer token instead of logging in with fdp_username and fdp_password.
 
     """
 
@@ -268,14 +290,15 @@ class FDPOutput:
         self,
         config: Dict,
         fdp: str,
-        fdp_username: str,
-        fdp_password: str,
+        fdp_username: Union[str, None] = None,
+        fdp_password: Union[str, None] = None,
         catalog_uri: Union[str, None] = None,
         sparql: Union[str, None] = None,
         update_catalog: bool = False,
         sparql_username: Union[str, None] = None,
         sparql_password: Union[str, None] = None,
         identifier_from_fdp: bool = False,
+        fdp_api_key: Union[str, None] = None,
     ):
         self.config = config
         self.fdp = fdp
@@ -290,7 +313,16 @@ class FDPOutput:
         # The row of the Dataset that push_dataset pushed last
         self._last_report_row: Optional[DatasetReportRow] = None
         self._fdp_origins: Optional[Set[Tuple[str, str]]] = None
-        self.fdpclient = FDPClient(self.fdp, fdp_username, fdp_password)
+        if fdp_api_key:
+            fdp_url = urlsplit(self.fdp)
+            # The key is sent with every request, so over HTTP anyone on the network can read it (a local FDP is fine)
+            if fdp_url.scheme.lower() != "https" and fdp_url.hostname not in LOOPBACK_HOSTS:
+                raise FDPApiKeyInsecureError(
+                    f"Refusing to send the API key to {self.fdp}: give an HTTPS URL for the FDP"
+                )
+            self.fdpclient = FDPApiKeyClient(self.fdp, fdp_api_key)
+        else:
+            self.fdpclient = FDPClient(self.fdp, fdp_username, fdp_password)
         self.sparqlclient = None
 
         if sparql:

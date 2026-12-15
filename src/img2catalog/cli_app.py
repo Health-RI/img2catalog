@@ -20,6 +20,7 @@ from img2catalog.configmanager import load_img2catalog_configuration
 from img2catalog.const import (
     EGA_API_URL_ENV,
     EGA_DEFAULT_API_URL,
+    FDP_API_KEY_ENV,
     FDP_PASS_ENV,
     FDP_SERVER_ENV,
     FDP_USER_ENV,
@@ -246,8 +247,17 @@ def output_rdf(ctx: click.Context, output: click.Path, format: str):
 
 
 @click.option("-f", "--fdp", envvar=FDP_SERVER_ENV, type=str, required=True, help="URL of FDP to push datasets to")
-@click.option("-u", "--username", envvar=FDP_USER_ENV, type=str, required=True, help="Username of FDP to push to")
-@click.option("-p", "--password", envvar=FDP_PASS_ENV, type=str, required=True, help="Password of FDP to push to")
+@click.option("-u", "--username", envvar=FDP_USER_ENV, type=str, help="Username of FDP to push to")
+@click.option("-p", "--password", envvar=FDP_PASS_ENV, type=str, help="Password of FDP to push to")
+@click.option(
+    "--api-key",
+    envvar=FDP_API_KEY_ENV,
+    type=str,
+    help=(
+        "API key of the FDP to push to, instead of --username and --password. Prefer the environment variable "
+        f"{FDP_API_KEY_ENV}, as arguments are visible to other users of the machine."
+    ),
+)
 @click.option(
     "-c",
     "--catalog",
@@ -320,8 +330,9 @@ def output_rdf(ctx: click.Context, output: click.Path, format: str):
 def output_fdp(
     ctx: click.Context,
     fdp: str,
-    username: str,
-    password: str,
+    username: Optional[str],
+    password: Optional[str],
+    api_key: Optional[str],
     catalog: URIRef,
     update_catalog: bool,
     sparql: str,
@@ -333,6 +344,11 @@ def output_fdp(
     """Push metadata to a FAIR Data Point (FDP): the Catalog, Datasets and Distributions."""
     config = ctx.obj["config"]
     mapped_objects = ctx.obj["mapped_objects"]
+
+    if api_key and (username or password):
+        raise click.UsageError("Give either --api-key, or --username and --password, not both.")
+    if not api_key and not (username and password):
+        raise click.UsageError("Give --api-key, or both --username and --password, to log in to the FDP.")
 
     if identifier_from_fdp and "identifier" in (config.get("xds", {}).get("column_mapping") or {}).values():
         logger.warning(
@@ -352,6 +368,7 @@ def output_fdp(
             sparql_username=sparql_username,
             sparql_password=sparql_password,
             identifier_from_fdp=identifier_from_fdp,
+            fdp_api_key=api_key,
         )
         if report is None:
             fdp_output.push_to_fdp(mapped_objects)
