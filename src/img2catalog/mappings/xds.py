@@ -2,6 +2,7 @@ import logging
 import uuid
 from datetime import datetime, time, timezone
 from typing import Dict, List, Optional
+from urllib.parse import urlsplit
 
 import click
 from pandas import DataFrame, Series
@@ -97,6 +98,15 @@ def format_title(data) -> str:
     return f"{institute} - {modality} - {formatted_date_range}"
 
 
+def _is_full_uri(identifier: str) -> bool:
+    try:
+        parts = urlsplit(identifier)
+    except ValueError:
+        # Not a URI that can be parsed (e.g. an unmatched '[' in the host), so a plain identifier
+        return False
+    return bool(parts.scheme and parts.netloc)
+
+
 def format_identifier(prefix: Optional[str] = None, identifier: Optional[str] = None) -> str:
     """Build a dataset identifier from a prefix and, optionally, a given identifier.
 
@@ -104,9 +114,14 @@ def format_identifier(prefix: Optional[str] = None, identifier: Optional[str] = 
     its place, so that every dataset has an identifier of its own. Without a prefix, the identifier (or UUID) is used
     as is.
 
+    A given identifier that already is a full URI (with a scheme and a host) is used as is, without the prefix. That is
+    what the report of a push gives as identifier, so writing it back to the CSV file makes a rerun find the dataset.
+
     A generated UUID is new on every call: the same row gets another identifier when processed again. To make the FDP
     output find a dataset again, map a column of the CSV file to `identifier` (see `[xds.column_mapping]`).
     """
+    if identifier and _is_full_uri(identifier):
+        return identifier
     suffix = identifier or str(uuid.uuid4())
     if not prefix:
         return suffix
