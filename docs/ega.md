@@ -1,7 +1,8 @@
 # EGA
 
 The `ega` source reads datasets from the metadata API of the [European Genome-phenome Archive (EGA)](https://ega-archive.org/).
-The `map-ega-hriv2` mapping turns each EGA dataset into a Dataset, with one Distribution per file format.
+The `map-ega-hriv2` mapping turns each EGA dataset into a Dataset, with one Distribution per file type and
+compression (e.g. `TXT`, or `TXT` compressed with gzip).
 
 ## Quick start
 
@@ -43,13 +44,21 @@ Base your configuration on [`examples/ega/example_config.toml`](../examples/ega/
 |---|---|
 | The `[catalog]` configuration, if present | One Catalog |
 | Each EGA dataset | One Dataset, with the EGA archive URL as identifier (e.g. `https://ega-archive.org/datasets/EGAD00001005083`) |
-| Each file format of a dataset | One Distribution |
+| Each combination of file type and compression of a dataset's files | One Distribution. A `.vcf` and a `.vcf.gz` file are in separate Distributions |
 
 ## Skipped datasets
 
 `img2catalog` does not write incomplete metadata over a dataset that is already in the FDP:
 
-- A dataset that cannot be fetched completely, or cannot be mapped, is skipped with a warning. The other datasets are
-  still written or pushed, after which the run exits with an error that lists the skipped datasets.
+- A dataset that cannot be fetched completely (the dataset, or its DACs, files or studies) is skipped, and this is
+  logged as an error. A dataset that cannot be mapped because of its own metadata (e.g. a missing accession ID or
+  description, or a value that is not valid) is skipped with a warning. The other datasets are still written or pushed,
+  after which the run exits with an error that lists the skipped datasets.
 - When EGA answers Not Found for the DACs, files or studies of a dataset, the dataset gets none of them. This is logged
   as a warning, as it would also be the result of EGA no longer serving them.
+
+The run stops, with nothing written or pushed, when:
+
+- None of the datasets can be fetched, or none can be mapped.
+- The configuration is invalid or incomplete, e.g. a dataset has files but the configuration has no `[distribution]`
+  section. The configuration applies to every dataset, so no dataset is skipped for it.

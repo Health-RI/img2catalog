@@ -46,7 +46,7 @@ The API key is sent as a Bearer token, and only to an HTTPS FDP (or one on this 
 |---|---|---|---|
 | XNAT | From the `[catalog]` configuration | One per project | None; links entered in the custom form are kept on the Dataset |
 | XDS | None; give an existing catalog with `-c` | One per row of the export | None |
-| EGA | From the `[catalog]` configuration, if present | One per EGA dataset | One per file format |
+| EGA | From the `[catalog]` configuration, if present | One per EGA dataset | One per file type and compression |
 
 The Catalog is pushed first, then the Datasets into it, then the Distributions into their Dataset. The contact points
 (`vcard:Kind`) of the Catalog and the Datasets are pushed as part of them.
@@ -71,7 +71,8 @@ same command then updates the records already in the FDP instead of adding them 
 - A Catalog is found by its title, or given with `-c`. Use the same one on every run.
 - A Dataset is found by its identifier within the Catalog: the XNAT project URL or the EGA archive URL (e.g.
   `https://ega-archive.org/datasets/EGAD00001005083`). XDS datasets need a [stable identifier](xds.md#identifiers).
-- A Distribution is found by its format within its Dataset.
+- A Distribution is found by its file type and compression within its Dataset: `TXT` and `TXT` compressed with gzip are
+  separate Distributions.
 
 An updated record keeps the links to its children in the FDP, also to children that are not pushed again, and is
 published if it was still a draft.
