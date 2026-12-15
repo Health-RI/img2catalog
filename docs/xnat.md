@@ -43,8 +43,11 @@ A regular XNAT project does not hold all the metadata of the Health-RI v2 model.
 
    ```toml
    [xnat]
-   dataset_form_id = "48660455-b964-4aef-b293-fbc1fab96bc0"
+   dataset_form_id = "<ID of your custom form in XNAT>"
    ```
+
+   The configured ID must match the ID of your custom form in XNAT, which XNAT assigns when you import the form. If it
+   does not, the custom form metadata is not found and the harvested datasets do not have it.
 
 Values that are missing in XNAT can be filled with fallback values in the `[dataset]` section of the configuration. See
 [`examples/xnat/example-config.toml`](../examples/xnat/example-config.toml).
@@ -52,7 +55,9 @@ Values that are missing in XNAT can be filled with fallback values in the `[data
 ## Include and exclude projects
 
 By default, all public and protected projects are included. Private projects are not shown by XNAT, so they are not
-harvested.
+harvested. Which projects are public, protected or private is set per project; see
+[Setting Project Accessibility](https://wiki.xnat.org/documentation/creating-and-managing-projects#CreatingandManagingProjects-SettingProjectAccessibility)
+in the XNAT documentation.
 
 To choose projects, add a keyword to them in XNAT and set it as opt-in or opt-out keyword:
 
@@ -68,7 +73,8 @@ optin = "healthdata_catalog"
 ```
 
 Or give it on the command line, before the source, with `--optin` or `--optout`. You can give only one of the two on the
-command line; if the configuration has both, only the opt-in keyword is used.
+command line. If both keywords are set (e.g. in the configuration), both are checked: a project is included only if it
+has the opt-in keyword and does not have the opt-out keyword, so a project with both keywords is excluded.
 
 ## What is mapped
 

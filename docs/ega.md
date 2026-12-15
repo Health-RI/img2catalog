@@ -13,8 +13,9 @@ Push to a FAIR Data Point, with the SPARQL endpoint so that a rerun updates the 
 
 ```sh
 img2catalog -c examples/ega/example_config.toml ega -a EGAD00000000001 -a EGAD00000000002 \
-  map-ega-hriv2 fdp -f https://fdp-test.healthdata.nl/ -u albert.einstein@example.com -p password \
-  -s https://sparql-test.healthdata.nl/repositories/fdp --sparql-username admin --sparql-password password
+  map-ega-hriv2 fdp -f https://fdp-test.healthdata.nl/ -u "<username>" -p "<password>" \
+  -s https://sparql-test.healthdata.nl/repositories/fdp --sparql-username "<sparql-username>" \
+  --sparql-password "<sparql-password>"
 ```
 
 See [FAIR Data Point](fdp.md) for the options after `fdp`.

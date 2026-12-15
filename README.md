@@ -17,7 +17,7 @@ and Health-DCAT AP), and writes it to an RDF file or pushes it to a [FAIR Data P
 | Output | What it does | Guide |
 |---|---|---|
 | `rdf` | Writes RDF to the terminal or a file | [docs/rdf.md](docs/rdf.md) |
-| `fdp` | Pushes Catalogs, Datasets and Distributions to an FDP, and updates them on a rerun | [docs/fdp.md](docs/fdp.md) |
+| `fdp` | Pushes Catalogs, Datasets and Distributions to an FDP, and updates them on a rerun (given a SPARQL endpoint) | [docs/fdp.md](docs/fdp.md) |
 
 ## Installation
 
@@ -35,8 +35,9 @@ docker pull ghcr.io/health-ri/img2catalog:{VERSION}
 
 ## Quick start
 
-A command has three parts: a source, a mapping and an output. This command reads the public projects of an XNAT server,
-maps them to the Health-RI model and prints the result as RDF (Turtle):
+A command has three parts: a source, a mapping and an output. This command reads the public and protected projects of an
+XNAT server (see [Include and exclude projects](docs/xnat.md#include-and-exclude-projects) to choose which), maps them
+to the Health-RI model and prints the result as RDF (Turtle):
 
 ```sh
 img2catalog xnat --server https://xnat.health-ri.nl map-xnat-hriv2 rdf
@@ -46,9 +47,14 @@ To push the result to an FDP instead, replace `rdf` with the `fdp` output:
 
 ```sh
 img2catalog --config config.toml xnat --server https://xnat.health-ri.nl map-xnat-hriv2 \
-  fdp --fdp https://fdp.example.com -u albert.einstein@example.com -p password \
+  fdp --fdp https://fdp.example.com -u "<username>" -p "<password>" \
   -s https://sparql.example.com/repositories/fdp
 ```
+
+This is an example: replace the values between `<>` and the URLs with your own, and `config.toml` with your own
+configuration file (for XNAT, based on [`examples/xnat/example-config.toml`](examples/xnat/example-config.toml)). To keep
+credentials out of the command line, use [environment variables](docs/configuration.md#environment-variables) or an
+[API key](docs/fdp.md#log-in).
 
 Run `img2catalog --help`, or `--help` after any part of the command (e.g. `img2catalog xnat --help`), to see all
 options.

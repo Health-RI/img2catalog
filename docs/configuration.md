@@ -48,6 +48,7 @@ Use environment variables to keep credentials out of the command line, for examp
 | `IMG2CATALOG_FDP` | `fdp --fdp` |
 | `IMG2CATALOG_FDP_USER` | `fdp --username` |
 | `IMG2CATALOG_FDP_PASS` | `fdp --password` |
+| `IMG2CATALOG_FDP_API_KEY` | `fdp --api-key` |
 | `IMG2CATALOG_SPARQL_ENDPOINT` | `fdp --sparql` |
 | `IMG2CATALOG_SPARQL_USER` | `fdp --sparql-username` |
 | `IMG2CATALOG_SPARQL_PASS` | `fdp --sparql-password` |

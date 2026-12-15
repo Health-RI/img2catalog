@@ -15,7 +15,7 @@ Push them to a FAIR Data Point:
 
 ```sh
 img2catalog -c examples/xds/example_config.toml xds --input examples/xds/input_example.csv map-xds \
-  fdp --fdp https://fdp.example.com -u albert.einstein@example.com -p password \
+  fdp --fdp https://fdp.example.com -u "<username>" -p "<password>" \
   -c https://fdp.example.com/catalog/my-catalog
 ```
 
@@ -89,11 +89,17 @@ For a stable identifier, map a column to `identifier`:
 - The identifier is the prefix followed by the value of the cell.
 - Every row needs a value: an empty cell stops the run with its line number, so given and generated identifiers never mix.
 - Rows with the same identifier are refused, as one would overwrite the other.
+- A cell that is a full URI (with a scheme and a host, like `https://fdp.example.com/dataset/<uuid>`) is used as the
+  identifier as it is, without the prefix. So the `identifier` column of the [report](fdp.md#report-of-the-pushed-datasets)
+  can be added to the export as it is.
 - With the SPARQL endpoint, a rerun then updates the datasets in the FDP. See
   [Update the FDP by rerunning](fdp.md#update-the-fdp-by-rerunning).
 
 To use the URL that the FDP gives each dataset as its identifier, see
-[Set the identifier to the URL in the FDP](fdp.md#set-the-identifier-to-the-url-in-the-fdp).
+[Set the identifier to the URL in the FDP](fdp.md#set-the-identifier-to-the-url-in-the-fdp). To write these identifiers
+back to your export, so that a rerun updates the datasets, use the
+[report](fdp.md#report-of-the-pushed-datasets). [`examples/xds-push/`](../examples/xds-push/) has a configuration and a
+script that do this with an API key.
 
 Datasets pushed by an earlier version of `img2catalog`, which got an identifier from the title of the dataset, are not
 matched.
