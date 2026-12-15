@@ -162,6 +162,40 @@ img2catalog -c examples/xds/example_config.toml xds --input examples/xds/input_e
 - With a column that is mapped to `identifier`, the identifiers you gave are replaced as well, for the datasets that are
   created; a warning says so. A rerun then does not find those datasets by their given identifier.
 
+#### Report of the identifiers
+
+Add `--report PATH` to the output `fdp` to write a CSV file to `PATH` with one row per dataset of the push. Use it to see
+where each dataset can be found in the FDP, and to write the identifiers back to the source, so that a later run updates
+the datasets instead of adding them again:
+```sh
+img2catalog -c examples/xds/example_config.toml xds --input examples/xds/input_example.csv map-xds fdp --fdp "https://fdp.example.com" -u "user" -p "password" -c "https://fdp.example.com/catalog/my-catalog" -s "https://sparql.example.com/repositories/fdp" --identifier-from-fdp --report report.csv
+```
+
+| Column              | Content                                                                                                 |
+|---------------------|---------------------------------------------------------------------------------------------------------|
+| `title`             | Title of the dataset (the English one, if it has titles in more languages).                            |
+| `source_identifier` | The identifier (`dct:identifier`) the dataset was pushed with: given in the source, or generated.      |
+| `identifier`        | The identifier the dataset has in the FDP after the push. With `--identifier-from-fdp`, its URL in the FDP for datasets that were created; otherwise the same as `source_identifier`. Datasets that were updated keep `source_identifier`, also with `--identifier-from-fdp`, as they are found and updated by it. Empty when the FDP is not known to hold the dataset. |
+| `status`            | `created`, `updated`, `failed` (not pushed, or the push did not go through; when the FDP holds the dataset after all, e.g. the FDP created it but its answer was lost, `fdp_uri` gives it and a rerun updates it), or `identifier-not-set`: created, but its identifier could not be set to its URL (it kept `source_identifier`). |
+| `fdp_uri`           | URL of the dataset in the FDP. Empty when the FDP is not known to hold the dataset.                     |
+| `error`             | What went wrong for the dataset; empty when nothing did. A dataset can be `created` or `updated` and still have an error, e.g. when it could not be published (it is a draft in the FDP, which a rerun publishes), one of its distributions could not be pushed, the push was stopped after the FDP had it, or its catalog could not be updated or published (a catalog that is not published is not shown, nor are its datasets). |
+
+- The file is UTF-8 with a BOM, so Excel shows accented characters correctly. A `title` or `error` that starts with
+  `=`, `+`, `-`, `@`, a tab or a carriage return gets a `'` in front, so Excel does not read it as a formula.
+  Identifiers and URLs are written exactly as they are, so they can be written back to the source: check the
+  identifiers in the source when you do not trust it.
+- `PATH` is required and must be the path of a new file in an existing folder: `--report` without a path, or followed
+  by another option (e.g. `--report --identifier-from-fdp`), a folder or a folder that does not exist, stops the run
+  with an error before the FDP is contacted.
+- If the file already exists, `img2catalog` stops with an error before anything is pushed, and the file is left as it
+  is. A report that still has to be written back is never overwritten. When the report cannot be written after the
+  push, the partly written file is removed and `img2catalog` exits with an error.
+- Every dataset gets a row, also when the push fails: the report is written, after which `img2catalog` exits with an
+  error (see above). Datasets that were not pushed, e.g. because no catalog is known to push into or the run was
+  stopped (Ctrl-C, or SIGTERM from e.g. a scheduler), are listed as `failed`, with the reason in `error`. A run that is
+  killed (SIGKILL) leaves an empty report file; remove it before running again with the same path.
+- Writing the identifiers back to the source is not done by `img2catalog`.
+
 ### Configuration XNAT
 
 A number of configuration options are available through the command line interface (CLI). To get an overview of these
