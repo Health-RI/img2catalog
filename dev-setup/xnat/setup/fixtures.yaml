@@ -1,13 +1,38 @@
-# Test projects for img2catalog: metadata only, no imaging data.
+# Test users and projects for img2catalog: metadata only, no imaging data.
 #
-# One project per combination of
+# The users and the TESTPROJ* projects come from the test environment of XNAT-Maintenance-Monitoring-scripts
+# (https://github.com/Health-RI/XNAT-Maintenance-Monitoring-scripts/tree/main/test-environment). Here they are public and
+# carry the opt-in keyword, so img2catalog harvests their odd PI data: non-ASCII characters, a multi-part surname, and
+# no PI at all (TESTPROJ05, which img2catalog rejects).
+#
+# The *_KW_* / *_NOKW_* projects cover every combination of
 #   - accessibility: public, protected, private
 #   - keyword: with the opt-in keyword healthdata_catalog or without it
 #   - form: the Health-RI custom form filled in or not
-# With optin = "healthdata_catalog", img2catalog harvests the public and protected projects with the keyword: the four
-# *_KW_* projects that are not private.
+# With optin = "healthdata_catalog", img2catalog harvests the four *_KW_* projects that are not private.
 #
-# form: true fills in the form with the values of populate.py (form_values), which are derived from the project ID.
+# Project fields:
+#   id                      required
+#   name, description       default: derived from the id and the fields below
+#   pi_*                    no PI when pi_lastname is left out
+#   members                 login: owner | member | collaborator
+#   accessibility           public | protected | private; default: what XNAT gives a new project (private)
+#   keywords                default: none
+#   form                    true fills in the form with the values of populate.py (form_values); default: false
+#
+# Users: `enabled: false` makes a disabled account, `verified: false` an unverified one. All share USER_PASSWORD.
+
+users:
+    - { login: a.owner, first_name: Alice, last_name: Owner, email: alice.owner@example.org }
+    - { login: b.member, first_name: Bob, last_name: Member, email: bob.member@example.org }
+    - { login: c.collab, first_name: Carol, last_name: Collaborator, email: carol.collab@example.org }
+    - { login: d.disabled, first_name: Dave, last_name: Disabled, email: dave.disabled@example.org, enabled: false }
+    - { login: e.unverified, first_name: Eve, last_name: Unverified, email: eve.unverified@example.org, verified: false }
+    - { login: f.multi, first_name: Frank, last_name: Multiproject, email: frank.multi@example.org }
+    - { login: g.admin, first_name: Grace, last_name: Admin, email: grace.admin@example.org, admin: true }
+    - { login: h.disabled.owner, first_name: Heidi, last_name: DisabledOwner, email: heidi.disabled@example.org, enabled: false }
+    - { login: i.longname, first_name: Ivan, last_name: van der Berg-Ostrowski, email: ivan@example.org }
+    - { login: j.accented, first_name: José, last_name: Ångström, email: jose.angstrom@example.org }
 
 pi: &pi
     pi_firstname: Ada
@@ -15,7 +40,58 @@ pi: &pi
     pi_title: Dr.
     pi_institution: Health-RI test institution
 
+harvested: &harvested
+    accessibility: public
+    keywords: [healthdata_catalog]
+
 projects:
+    # From XNAT-Maintenance-Monitoring-scripts; all harvested except TESTPROJ05
+    - id: TESTPROJ01
+      name: Cardiac Imaging Study
+      description: Baseline project with one owner, one member, one collaborator.
+      pi_firstname: Alice
+      pi_lastname: Owner
+      pi_title: Prof.
+      pi_institution: Example University Medical Center
+      members: { a.owner: owner, b.member: member, c.collab: collaborator }
+      <<: *harvested
+
+    - id: TESTPROJ02
+      name: Neuro Longitudinal
+      description: Contains a disabled and an unverified account.
+      pi_firstname: Grace
+      pi_lastname: Admin
+      pi_title: Dr.
+      pi_institution: Example Research Institute
+      members: { g.admin: owner, d.disabled: member, e.unverified: collaborator, f.multi: member }
+      <<: *harvested
+
+    - id: TESTPROJ03
+      name: Oncology Pilot
+      description: The only owner of this project is a disabled account.
+      pi_firstname: Heidi
+      pi_lastname: DisabledOwner
+      pi_title: Dr.
+      pi_institution: Example Cancer Center
+      members: { h.disabled.owner: owner, b.member: collaborator }
+      <<: *harvested
+
+    - id: TESTPROJ04
+      name: Musculoskeletal Cohort
+      description: Users with a multi-part surname and non-ASCII characters.
+      pi_firstname: José
+      pi_lastname: Ångström
+      pi_title: Prof. dr.
+      pi_institution: Universität Beispiel
+      members: { j.accented: owner, i.longname: member, f.multi: collaborator }
+      <<: *harvested
+
+    - id: TESTPROJ05
+      name: Empty Study
+      description: Minimal project, no PI metadata, single owner.
+      members: { a.owner: owner }
+      <<: *harvested
+
     # Harvested
     - { id: PUB_KW_FORM, accessibility: public, keywords: [healthdata_catalog, mri], form: true, <<: *pi }
     - { id: PUB_KW_NOFORM, accessibility: public, keywords: [healthdata_catalog], form: false, <<: *pi }

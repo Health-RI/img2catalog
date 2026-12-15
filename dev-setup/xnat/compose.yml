@@ -3,7 +3,8 @@
 #   docker compose -f dev-setup/xnat/compose.yml up -d
 #
 # starts XNAT, both FDPs and their schemas. xnat-setup finishes XNAT's first-run setup and xnat-populate loads the
-# test projects of fixtures.yaml; both exit when done. XNAT is at http://localhost:8080 (admin / admin).
+# test users and projects of setup/fixtures.yaml; both exit when done. XNAT is at http://localhost:8080 (admin / admin).
+# Based on the test environment of https://github.com/Health-RI/XNAT-Maintenance-Monitoring-scripts, with XNAT 1.9.3.9.
 # The same project as ../fdp/compose.yml, whose name an include does not carry over.
 name: img2catalog-dev
 
@@ -11,7 +12,7 @@ include:
     - ../fdp/compose.yml
 
 services:
-    xnat-nginx:
+    nginx:
         image: nginx:alpine
         restart: unless-stopped
         ports:
@@ -60,7 +61,7 @@ services:
     xnat-setup:
         build: ./setup
         environment:
-            XNAT_URL: http://xnat-nginx:8080
+            XNAT_URL: http://nginx:8080
             XNAT_CONTAINER: img2catalog-dev-xnat
             DB_HOST: xnat-db
             DB_NAME: xnat
@@ -74,17 +75,19 @@ services:
         depends_on:
             xnat-db:
                 condition: service_healthy
-            xnat-nginx:
+            nginx:
                 condition: service_started
 
-    # Creates the test projects of fixtures.yaml and the Health-RI custom form, and fills in the form; then exits
+    # Creates the Health-RI custom form and the test users and projects of setup/fixtures.yaml, and fills in the form;
+    # then exits
     xnat-populate:
         build: ./setup
         command: [ "python", "populate.py" ]
         environment:
-            XNAT_URL: http://xnat-nginx:8080
+            XNAT_URL: http://nginx:8080
             ADMIN_USERNAME: admin
             ADMIN_PASSWORD: admin
+            USER_PASSWORD: TestPassword123!
             FIXTURES: /fixtures/fixtures.yaml
             FORM: /fixtures/health-ri-v2.0.2-dataset.json
         volumes:

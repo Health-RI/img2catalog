@@ -50,17 +50,24 @@ The first start takes several minutes and needs internet (images, and the shapes
 `wait xnat-populate` does not exit 0, see `docker compose -f dev-setup/xnat/compose.yml logs xnat-populate`.
 
 `xnat-setup` finishes the first-run setup of XNAT (admin password, data paths). `xnat-populate` registers the Health-RI
-custom form (`ext/xnat_custom_forms/health-ri-v2.0.2-dataset.json`) site-wide for projects, creates the projects of
-`setup/fixtures.yaml` and fills in the form for some of them. Both exit when done. To use the form in img2catalog, set
-`dataset_form_id` in `[xnat]` of your configuration to the UUID XNAT gave it (Administer > Custom Forms).
+custom form (`ext/xnat_custom_forms/health-ri-v2.0.2-dataset.json`) site-wide for projects, creates the users and
+projects of `setup/fixtures.yaml` and fills in the form for some of them. Both exit when done. To use the form in
+img2catalog, set `dataset_form_id` in `[xnat]` of your configuration to the UUID XNAT gave it (Administer > Custom
+Forms).
+
+The setup is based on the
+[test environment of XNAT-Maintenance-Monitoring-scripts](https://github.com/Health-RI/XNAT-Maintenance-Monitoring-scripts/tree/main/test-environment):
+`setup/bootstrap.py`, `setup/wait_for_api.py` and `nginx.conf` are copied unchanged, and its users and projects are in
+`setup/fixtures.yaml`. All users share the password `TestPassword123!`.
 
 ### Test projects
 
-One project per combination of accessibility, the opt-in keyword `healthdata_catalog`, and the custom form. With
-`optin = "healthdata_catalog"`, img2catalog harvests:
+With `optin = "healthdata_catalog"`, img2catalog harvests:
 
 | Project | Accessibility | Opt-in keyword | Form | Harvested |
 |---|---|---|---|---|
+| `TESTPROJ01`–`04` | public | yes | no | yes; non-ASCII characters and a multi-part surname in `04` |
+| `TESTPROJ05` | public | yes | no | no: it has no PI, which img2catalog rejects |
 | `PUB_KW_FORM` | public | yes | yes | yes, with the form values |
 | `PUB_KW_NOFORM` | public | yes | no | yes, with the fallback values |
 | `PROT_KW_FORM` | protected | yes | yes | yes, with the form values |
