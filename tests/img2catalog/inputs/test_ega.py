@@ -1,9 +1,14 @@
 import logging
+from unittest.mock import Mock
 
 import pytest
 import requests
 
 from img2catalog.inputs.ega import (
+    _fetch_paginated,
+    create_ega_session,
+    fetch_all_ega_dacs,
+    fetch_ega_dac_datasets,
     fetch_ega_dacs,
     fetch_ega_dataset,
     fetch_ega_datasets,
@@ -175,3 +180,82 @@ def test_fetch_ega_datasets_treats_not_found_sub_resource_as_none(
     assert result == [{**default_ega_dataset, **sub_resources, missing_resource: []}]
     assert f"EGA dataset EGAD00001005083 has no {missing_resource}" in caplog.text
     assert f"{API_URL}/datasets/EGAD00001005083/{missing_resource}" in caplog.text
+
+
+def test_fetch_paginated_follows_offset_until_a_short_page(requests_mock):
+    # Arrange: pages of 2, the last one shorter
+    url = f"{API_URL}/dacs"
+    pages = {0: [{"accession_id": "A"}, {"accession_id": "B"}], 2: [{"accession_id": "C"}, {"accession_id": "D"}]}
+    requests_mock.get(
+        url, json=lambda request, _context: pages.get(int(request.qs["offset"][0]), [{"accession_id": "E"}])
+    )
+
+    # Act
+    with create_ega_session() as session:
+        result = _fetch_paginated(session, url, page_size=2)
+
+    # Assert
+    assert [item["accession_id"] for item in result] == ["A", "B", "C", "D", "E"]
+    assert [(r.qs["limit"], r.qs["offset"]) for r in requests_mock.request_history] == [
+        (["2"], ["0"]),
+        (["2"], ["2"]),
+        (["2"], ["4"]),
+    ]
+
+
+def test_fetch_paginated_stops_on_an_empty_page_after_full_pages(requests_mock):
+    # Arrange
+    url = f"{API_URL}/dacs"
+    requests_mock.get(url, [{"json": [{"accession_id": "A"}]}, {"json": []}])
+
+    # Act
+    with create_ega_session() as session:
+        result = _fetch_paginated(session, url, page_size=1)
+
+    # Assert
+    assert result == [{"accession_id": "A"}]
+    assert requests_mock.call_count == 2
+
+
+def test_fetch_all_ega_dacs_returns_every_dac(requests_mock, default_ega_dataset):
+    # Arrange
+    requests_mock.get(f"{API_URL}/dacs", json=default_ega_dataset["dacs"])
+
+    # Act
+    result = fetch_all_ega_dacs(API_URL)
+
+    # Assert
+    assert result == default_ega_dataset["dacs"]
+
+
+def test_fetch_ega_dac_datasets_returns_the_dac_datasets(requests_mock):
+    # Arrange
+    requests_mock.get(f"{API_URL}/dacs/EGAC00001001143/datasets", json=[{"accession_id": "EGAD00001005083"}])
+
+    # Act
+    result = fetch_ega_dac_datasets("EGAC00001001143", API_URL + "/")
+
+    # Assert
+    assert result == [{"accession_id": "EGAD00001005083"}]
+
+
+def test_fetch_ega_dac_datasets_raises_on_server_error(requests_mock):
+    # Arrange
+    requests_mock.get(f"{API_URL}/dacs/EGAC00001001143/datasets", status_code=400)
+
+    # Act & Assert
+    with pytest.raises(requests.HTTPError):
+        fetch_ega_dac_datasets("EGAC00001001143", API_URL)
+
+
+def test_fetch_ega_dac_datasets_leaves_a_given_session_open(requests_mock):
+    # Arrange
+    requests_mock.get(f"{API_URL}/dacs/EGAC1/datasets", json=[])
+    session = create_ega_session()
+    session.close = Mock()
+
+    # Act
+    fetch_ega_dac_datasets("EGAC1", API_URL, session=session)
+
+    # Assert
+    session.close.assert_not_called()
