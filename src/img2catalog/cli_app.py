@@ -35,8 +35,7 @@ from img2catalog.const import (
 )
 from img2catalog.inputs.config import ConfigInput
 from img2catalog.inputs.csv_reader import filter_by_unique_individuals, read_csv
-from img2catalog.inputs.ega import fetch_ega_datasets
-from img2catalog.inputs.ega_strategies import ids_from_dac_emails, ids_from_dacs, ids_from_dataset_ids
+from img2catalog.inputs.ega import fetch_ega_datasets, ids_from_dac_emails, ids_from_dacs, ids_from_dataset_ids
 from img2catalog.inputs.xnat import XNATInput
 from img2catalog.mappings.ega import (
     EGAConfigError,
