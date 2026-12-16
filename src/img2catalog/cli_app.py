@@ -7,8 +7,9 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 import click
+import requests
 import xnat
-from click_option_group import MutuallyExclusiveOptionGroup, optgroup
+from click_option_group import MutuallyExclusiveOptionGroup, RequiredMutuallyExclusiveOptionGroup, optgroup
 from pydantic import ValidationError
 from rdflib import URIRef
 from sempyro.hri_dcat import HRICatalog
@@ -34,7 +35,7 @@ from img2catalog.const import (
 )
 from img2catalog.inputs.config import ConfigInput
 from img2catalog.inputs.csv_reader import filter_by_unique_individuals, read_csv
-from img2catalog.inputs.ega import fetch_ega_datasets
+from img2catalog.inputs.ega import fetch_ega_datasets, ids_from_dac_emails, ids_from_dacs, ids_from_dataset_ids
 from img2catalog.inputs.xnat import XNATInput
 from img2catalog.mappings.ega import (
     EGAConfigError,
@@ -614,14 +615,35 @@ mapping_xds.add_command(output_fdp)
 
 
 @click.group(name="ega")
-@click.option(
+@optgroup(
+    "Datasets to import",
+    cls=RequiredMutuallyExclusiveOptionGroup,
+    help="Choose the EGA datasets in exactly one of these ways.",
+)
+@optgroup.option(
     "-a",
     "--dataset-id",
     "dataset_ids",
     type=str,
     multiple=True,
-    required=True,
-    help="EGA dataset dataset to import (e.g. EGAD00001005083). Can be repeated to import multiple datasets.",
+    help="EGA dataset to import (e.g. EGAD00001005083). Can be repeated to import multiple datasets.",
+)
+@optgroup.option(
+    "--dac",
+    "dac_ids",
+    type=str,
+    multiple=True,
+    help="EGA DAC (e.g. EGAC00001001143) whose datasets to import. Can be repeated.",
+)
+@optgroup.option(
+    "--dac-email",
+    "dac_email_domains",
+    type=str,
+    multiple=True,
+    help=(
+        "Email domain (e.g. radboudumc.nl or .nl): import the datasets of every EGA DAC with a contact email in this "
+        "domain or one of its subdomains. Can be repeated."
+    ),
 )
 @click.option(
     "--api-url",
@@ -631,15 +653,32 @@ mapping_xds.add_command(output_fdp)
     help=f"Base URL of the EGA metadata API. Defaults to {EGA_DEFAULT_API_URL}.",
 )
 @click.pass_context
-def input_ega(ctx: click.Context, dataset_ids: tuple, api_url: str):
+def input_ega(ctx: click.Context, dataset_ids: tuple, dac_ids: tuple, dac_email_domains: tuple, api_url: str):
     """Extract dataset metadata from the EGA (European Genome-phenome Archive) metadata API."""
-    ega_datasets = fetch_ega_datasets(list(dataset_ids), api_url)
+    if dataset_ids:
+        selection = f"dataset IDs {', '.join(dataset_ids)}"
+        requested_ids = ids_from_dataset_ids(dataset_ids)
+    else:
+        try:
+            if dac_ids:
+                selection = f"DACs {', '.join(dac_ids)}"
+                requested_ids = ids_from_dacs(dac_ids, api_url)
+            else:
+                selection = f"DAC email domains {', '.join(dac_email_domains)}"
+                requested_ids = ids_from_dac_emails(dac_email_domains, api_url)
+        except requests.RequestException as e:
+            raise click.ClickException(f"Could not look up the EGA datasets of the {selection}: {e}") from e
+        if not requested_ids:
+            raise click.ClickException(f"No EGA datasets found for the {selection}")
+    logger.info("Importing %d EGA datasets chosen by %s", len(requested_ids), selection)
+
+    ega_datasets = fetch_ega_datasets(requested_ids, api_url)
     if not ega_datasets:
         raise click.ClickException("None of the requested EGA datasets could be fetched")
     ctx.obj["unmapped_objects"] = {"dataset": ega_datasets}
     # Datasets that could not be fetched fail the run after the others are mapped (see report_skipped_ega_datasets)
     fetched_ids = {ega_dataset.get("accession_id") for ega_dataset in ega_datasets}
-    ctx.obj["skipped_ega_datasets"] = [dataset_id for dataset_id in dataset_ids if dataset_id not in fetched_ids]
+    ctx.obj["skipped_ega_datasets"] = [dataset_id for dataset_id in requested_ids if dataset_id not in fetched_ids]
 
 
 cli_click.add_command(input_ega)

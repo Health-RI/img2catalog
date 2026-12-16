@@ -4,6 +4,8 @@ import pathlib
 import re
 from unittest.mock import patch
 
+import pytest
+import requests
 from rdflib import DCAT, RDF, Graph, URIRef
 
 from img2catalog.cli_app import cli_click
@@ -430,3 +432,111 @@ def test_ega_cli_keeps_dataset_with_unparsable_file_size_and_links_remaining_dis
     graph = Graph().parse("output.ttl")
     assert set(graph.subjects(RDF.type, DCAT.Distribution)) == {TXT_DISTRIBUTION_URI}
     assert set(graph.objects(DATASET_URI, DCAT.distribution)) == {TXT_DISTRIBUTION_URI}
+
+
+def _run_ega_selection_to_rdf(runner, *selection):
+    return runner.invoke(
+        cli_click,
+        ["-c", str(EGA_EXAMPLE_CONFIG), "ega", *selection, "map-ega-hriv2", "rdf", "-o", "output.ttl"],
+    )
+
+
+@patch("img2catalog.cli_app.fetch_ega_datasets")
+@patch("img2catalog.cli_app.ids_from_dacs")
+def test_ega_cli_imports_the_datasets_of_a_dac(
+    ids_from_dacs, fetch_ega_datasets, default_ega_dataset, isolated_cli_runner
+):
+    # Arrange
+    ids_from_dacs.return_value = ["EGAD00001005083"]
+    fetch_ega_datasets.return_value = [default_ega_dataset]
+
+    # Act
+    result = _run_ega_selection_to_rdf(isolated_cli_runner, "--dac", "EGAC00001001143", "--dac", "EGAC2")
+
+    # Assert
+    assert result.exit_code == 0, result.output
+    assert ids_from_dacs.call_args.args[0] == ("EGAC00001001143", "EGAC2")
+    assert fetch_ega_datasets.call_args.args[0] == ["EGAD00001005083"]
+    assert set(Graph().parse("output.ttl").subjects(RDF.type, DCAT.Dataset)) == {DATASET_URI}
+
+
+@patch("img2catalog.cli_app.fetch_ega_datasets")
+@patch("img2catalog.cli_app.ids_from_dac_emails")
+def test_ega_cli_imports_the_datasets_of_dacs_by_email_domain(
+    ids_from_dac_emails, fetch_ega_datasets, default_ega_dataset, isolated_cli_runner
+):
+    # Arrange
+    ids_from_dac_emails.return_value = ["EGAD00001005083"]
+    fetch_ega_datasets.return_value = [default_ega_dataset]
+
+    # Act
+    result = _run_ega_selection_to_rdf(isolated_cli_runner, "--dac-email", "radboudumc.nl")
+
+    # Assert
+    assert result.exit_code == 0, result.output
+    assert ids_from_dac_emails.call_args.args[0] == ("radboudumc.nl",)
+    assert fetch_ega_datasets.call_args.args[0] == ["EGAD00001005083"]
+
+
+@patch("img2catalog.cli_app.fetch_ega_datasets")
+@patch("img2catalog.cli_app.ids_from_dac_emails")
+def test_ega_cli_reports_skipped_datasets_chosen_by_a_strategy(
+    ids_from_dac_emails, fetch_ega_datasets, default_ega_dataset, isolated_cli_runner
+):
+    # Arrange
+    ids_from_dac_emails.return_value = ["EGAD00001005083", "EGAD00010000500"]
+    fetch_ega_datasets.return_value = [default_ega_dataset]
+
+    # Act
+    result = _run_ega_selection_to_rdf(isolated_cli_runner, "--dac-email", ".nl")
+
+    # Assert
+    assert result.exit_code == 1, result.output
+    assert "1 of the requested EGA datasets were skipped, see the warnings above: EGAD00010000500" in result.output
+
+
+@patch("img2catalog.cli_app.fetch_ega_datasets")
+@patch("img2catalog.cli_app.ids_from_dacs")
+def test_ega_cli_fails_when_the_dacs_have_no_datasets(ids_from_dacs, fetch_ega_datasets, isolated_cli_runner):
+    # Arrange
+    ids_from_dacs.return_value = []
+
+    # Act
+    result = _run_ega_selection_to_rdf(isolated_cli_runner, "--dac", "EGAC0")
+
+    # Assert
+    assert result.exit_code != 0
+    assert "No EGA datasets found for the DACs EGAC0" in result.output
+    fetch_ega_datasets.assert_not_called()
+
+
+@patch("img2catalog.cli_app.ids_from_dac_emails")
+def test_ega_cli_fails_cleanly_when_the_dac_lookup_fails(ids_from_dac_emails, isolated_cli_runner):
+    # Arrange
+    ids_from_dac_emails.side_effect = requests.ConnectionError("unreachable")
+
+    # Act
+    result = _run_ega_selection_to_rdf(isolated_cli_runner, "--dac-email", ".nl")
+
+    # Assert
+    assert result.exit_code == 1
+    assert "Could not look up the EGA datasets of the DAC email domains .nl: unreachable" in result.output
+
+
+@pytest.mark.parametrize(
+    "selection",
+    [
+        ("-a", "EGAD00001005083", "--dac", "EGAC1"),
+        ("--dac", "EGAC1", "--dac-email", ".nl"),
+        ("-a", "EGAD00001005083", "--dac-email", ".nl"),
+        (),
+    ],
+)
+@patch("img2catalog.cli_app.fetch_ega_datasets")
+def test_ega_cli_needs_exactly_one_way_to_choose_datasets(fetch_ega_datasets, selection, isolated_cli_runner):
+    # Act
+    result = _run_ega_selection_to_rdf(isolated_cli_runner, *selection)
+
+    # Assert
+    assert result.exit_code == 2, result.output
+    fetch_ega_datasets.assert_not_called()

@@ -21,11 +21,29 @@ img2catalog -c examples/ega/example_config.toml ega -a EGAD00000000001 -a EGAD00
 
 See [FAIR Data Point](fdp.md) for the options after `fdp`.
 
+Instead of dataset IDs, take every dataset of one or more Data Access Committees (DACs):
+
+```sh
+img2catalog -c examples/ega/example_config.toml ega --dac EGAC00001001143 map-ega-hriv2 rdf
+```
+
+Or take every dataset of the DACs that have a contact with an email in a domain, e.g. all Radboudumc DACs, or all DACs
+with a Dutch email address:
+
+```sh
+img2catalog -c examples/ega/example_config.toml ega --dac-email radboudumc.nl map-ega-hriv2 rdf
+img2catalog -c examples/ega/example_config.toml ega --dac-email .nl map-ega-hriv2 rdf
+```
+
 ## Options
+
+Choose the datasets with exactly one of `-a`, `--dac` or `--dac-email`. Each of them can be repeated.
 
 | Option | Environment variable | Description |
 |---|---|---|
-| `-a`, `--dataset-id` | | EGA dataset ID, e.g. `EGAD00001005083`. Repeat it for more datasets |
+| `-a`, `--dataset-id` | | EGA dataset ID, e.g. `EGAD00001005083` |
+| `--dac` | | EGA DAC ID, e.g. `EGAC00001001143`: import every dataset of the DAC. An unknown DAC ID, which EGA cannot tell apart from a DAC without datasets, gives a warning |
+| `--dac-email` | | Email domain, e.g. `radboudumc.nl` or `.nl`: import every dataset of the DACs that have any contact with an email in this domain or one of its subdomains (case is ignored). `radboudumc.nl` matches `lab.radboudumc.nl`, not `notradboudumc.nl`. Looking through all DACs in EGA takes about a minute |
 | `--api-url` | `IMG2CATALOG_EGA_API_URL` | Base URL of the EGA metadata API. Default: `https://metadata.ega-archive.org` |
 
 ## Configuration
