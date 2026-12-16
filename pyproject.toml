@@ -133,6 +133,13 @@ ignore = [
   "PLR2004", # test assertions compare against literal expected values, not shared constants
   "TID252", # tests import sibling test helpers (e.g. conftest) via relative imports
 ]
+"dev-setup/xnat/**/*.py" = [
+  "T201",    # command-line scripts of the dev setup report to the console
+  "PLR2004", # HTTP status codes and argument counts read clearer as literals
+  "PERF203", # one failing test project is reported and the others still created
+  "S603",    # bootstrap.py runs the docker CLI with fixed arguments
+  "S607",
+]
 "src/img2catalog/cli_app.py" = [
   "ARG001", # cli_click(**kwargs) works around a click limitation, see https://github.com/pallets/click/issues/714
 ]

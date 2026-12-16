@@ -11,7 +11,6 @@ services:
         depends_on:
             - mongo-v203
             - graphdb-v203
-            - graphdb-import-v203
         volumes:
             - ./application-v203.yml:/fdp/application.yml:ro
         healthcheck:
@@ -36,20 +35,27 @@ services:
 
     graphdb-v203:
         image: ontotext/graphdb:10.8.2
+        depends_on:
+            graphdb-import-v203:
+                condition: service_completed_successfully
         ports:
             - 7201:7200
         volumes:
             - graphdb-data-v203:/opt/graphdb/home
 
+    # Creates the repository offline, before GraphDB starts: a GraphDB that starts without it has no active location.
     graphdb-import-v203:
         image: ontotext/graphdb:10.8.2
-        depends_on:
-            - graphdb-v203
         volumes:
             - graphdb-data-v203:/opt/graphdb/home
             - ./graphdb:/var/graphdb/import:ro
-        entrypoint: [ "/opt/graphdb/dist/bin/importrdf" ]
-        command: [ "preload", "-Dgraphdb.home=/opt/graphdb/home", "-f", "-c", "/var/graphdb/import/repo-config.ttl", "/var/graphdb/import/data.ttl" ]
+        # Skipped when the repository exists, e.g. on a second `up`, while GraphDB runs and holds its lock
+        entrypoint: [ "/bin/sh", "-c" ]
+        command:
+            - >-
+                if [ -d /opt/graphdb/home/data/repositories/fdp ]; then echo "Repository fdp exists"; exit 0; fi;
+                exec /opt/graphdb/dist/bin/importrdf preload -Dgraphdb.home=/opt/graphdb/home -f
+                -c /var/graphdb/import/repo-config.ttl /var/graphdb/import/data.ttl
 
     # Loads the SHACL shapes of the metadata model into the FDP; it fetches them from GitHub (inputDir).
     # It exits 0 even when it fails, so check its log.
@@ -68,7 +74,6 @@ services:
         depends_on:
             - mongo-v210
             - graphdb-v210
-            - graphdb-import-v210
         volumes:
             - ./application-v210.yml:/fdp/application.yml:ro
         healthcheck:
@@ -93,20 +98,27 @@ services:
 
     graphdb-v210:
         image: ontotext/graphdb:10.8.2
+        depends_on:
+            graphdb-import-v210:
+                condition: service_completed_successfully
         ports:
             - 7202:7200
         volumes:
             - graphdb-data-v210:/opt/graphdb/home
 
+    # Creates the repository offline, before GraphDB starts: a GraphDB that starts without it has no active location.
     graphdb-import-v210:
         image: ontotext/graphdb:10.8.2
-        depends_on:
-            - graphdb-v210
         volumes:
             - graphdb-data-v210:/opt/graphdb/home
             - ./graphdb:/var/graphdb/import:ro
-        entrypoint: [ "/opt/graphdb/dist/bin/importrdf" ]
-        command: [ "preload", "-Dgraphdb.home=/opt/graphdb/home", "-f", "-c", "/var/graphdb/import/repo-config.ttl", "/var/graphdb/import/data.ttl" ]
+        # Skipped when the repository exists, e.g. on a second `up`, while GraphDB runs and holds its lock
+        entrypoint: [ "/bin/sh", "-c" ]
+        command:
+            - >-
+                if [ -d /opt/graphdb/home/data/repositories/fdp ]; then echo "Repository fdp exists"; exit 0; fi;
+                exec /opt/graphdb/dist/bin/importrdf preload -Dgraphdb.home=/opt/graphdb/home -f
+                -c /var/graphdb/import/repo-config.ttl /var/graphdb/import/data.ttl
 
     # Loads the SHACL shapes of the metadata model into the FDP; it fetches them from GitHub (inputDir).
     # It exits 0 even when it fails, so check its log.
